@@ -813,7 +813,10 @@ func (c *GINConfig) upgradeLegacyNumberParsers() error {
 				continue
 			}
 			wire, _, err := decodeRegexWireParams(registered.Transformer.Params)
-			if err != nil || wire.NumberParser == regexNumberParserStrict {
+			if err != nil {
+				return errors.Wrapf(err, "upgrade number parser of %s alias %q", registered.SourcePath, registered.Alias)
+			}
+			if wire.NumberParser == regexNumberParserStrict {
 				continue
 			}
 			targets = append(targets, target{path, i})

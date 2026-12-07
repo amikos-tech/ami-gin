@@ -488,3 +488,32 @@ func TestNewBuilderLegacySeamKeepsBytes(t *testing.T) {
 		t.Fatalf("NewBuilder DegradedCompanions = %+v, want none", got)
 	}
 }
+
+// TestUpgradeLegacyNumberParsersReportsBadParams: params that do not decode
+// fail the upgrade with the source path and alias. The spec is not skipped and
+// left unmarked.
+func TestUpgradeLegacyNumberParsersReportsBadParams(t *testing.T) {
+	spec := RepresentationSpec{
+		SourcePath:   "$.code",
+		Alias:        "num",
+		TargetPath:   "__derived:$.code#num",
+		Transformer:  TransformerSpec{ID: TransformerRegexExtractInt, Params: json.RawMessage(`{"pattern":`)},
+		Serializable: true,
+	}
+	cfg := GINConfig{
+		representationSpecs:        map[string][]RepresentationSpec{"$.code": {spec}},
+		representationTransformers: map[string][]registeredRepresentation{"$.code": {{RepresentationSpec: spec}}},
+	}
+	err := cfg.upgradeLegacyNumberParsers()
+	if err == nil {
+		t.Fatal("upgradeLegacyNumberParsers: err = nil, want a params decode error")
+	}
+	for _, want := range []string{"upgrade number parser", "$.code", `"num"`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("err = %v, want it to hold %q", err, want)
+		}
+	}
+	if got := string(cfg.representationSpecs["$.code"][0].Transformer.Params); got != `{"pattern":` {
+		t.Fatalf("spec params changed to %s", got)
+	}
+}
