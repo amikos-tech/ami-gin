@@ -69,6 +69,12 @@ type regexReservedMembers struct {
 	hasSource, hasFrozen, hasNumberParser bool
 }
 
+// flagsOnly returns m without its raw values, for the error returns of
+// regexReservedParamMembers.
+func (m regexReservedMembers) flagsOnly() regexReservedMembers {
+	return regexReservedMembers{hasSource: m.hasSource, hasFrozen: m.hasFrozen, hasNumberParser: m.hasNumberParser}
+}
+
 // regexReservedParamMembers scans the top-level members of raw in their
 // order and returns the reserved keys it holds. Keys match
 // case-insensitively, like encoding/json matches struct fields. A reserved
@@ -94,30 +100,31 @@ func regexReservedParamMembers(raw json.RawMessage) (regexReservedMembers, error
 	for dec.More() {
 		keyTok, err := dec.Token()
 		if err != nil {
-			return regexReservedMembers{hasSource: found.hasSource, hasFrozen: found.hasFrozen, hasNumberParser: found.hasNumberParser}, errors.Wrap(err, "scan regex params")
+			return found.flagsOnly(), errors.Wrap(err, "scan regex params")
 		}
 		key, _ := keyTok.(string)
 		var value json.RawMessage
 		if err := dec.Decode(&value); err != nil {
-			return regexReservedMembers{hasSource: found.hasSource, hasFrozen: found.hasFrozen, hasNumberParser: found.hasNumberParser}, errors.Wrap(err, "scan regex params")
+			return found.flagsOnly(), errors.Wrap(err, "scan regex params")
 		}
 		switch {
 		case strings.EqualFold(key, regexParamSourcePattern):
 			if found.hasSource {
-				return regexReservedMembers{hasSource: true, hasFrozen: found.hasFrozen, hasNumberParser: found.hasNumberParser}, errors.Errorf("regex params hold %s more than once", regexParamSourcePattern)
+				return found.flagsOnly(), errors.Errorf("regex params hold %s more than once", regexParamSourcePattern)
 			}
 			found.source, found.hasSource = value, true
 		case strings.EqualFold(key, regexParamFrozenUnicode):
 			if found.hasFrozen {
-				return regexReservedMembers{hasSource: found.hasSource, hasFrozen: true, hasNumberParser: found.hasNumberParser}, errors.Errorf("regex params hold %s more than once", regexParamFrozenUnicode)
+				return found.flagsOnly(), errors.Errorf("regex params hold %s more than once", regexParamFrozenUnicode)
 			}
 			found.frozen, found.hasFrozen = value, true
 		case strings.EqualFold(key, regexParamNumberParser):
 			if found.hasNumberParser {
-				return regexReservedMembers{hasSource: found.hasSource, hasFrozen: found.hasFrozen, hasNumberParser: true}, errors.Errorf("regex params hold %s more than once", regexParamNumberParser)
+				return found.flagsOnly(), errors.Errorf("regex params hold %s more than once", regexParamNumberParser)
 			}
 			if key != regexParamNumberParser {
-				return regexReservedMembers{hasSource: found.hasSource, hasFrozen: found.hasFrozen, hasNumberParser: true}, errors.Errorf("regex params spell %s with a different spelling: %q", regexParamNumberParser, key)
+				found.hasNumberParser = true
+				return found.flagsOnly(), errors.Errorf("regex params spell %s with a different spelling: %q", regexParamNumberParser, key)
 			}
 			found.numberParser, found.hasNumberParser = value, true
 		}
@@ -804,6 +811,7 @@ func (c *GINConfig) upgradeLegacyNumberParsers() error {
 	type target struct {
 		path  string
 		index int
+		wire  regexWireParams
 	}
 	var targets []target
 	for path, registrations := range c.representationTransformers {
@@ -821,7 +829,7 @@ func (c *GINConfig) upgradeLegacyNumberParsers() error {
 			if wire.NumberParser == regexNumberParserStrict {
 				continue
 			}
-			targets = append(targets, target{path, i})
+			targets = append(targets, target{path, i, wire})
 		}
 	}
 	if len(targets) == 0 {
@@ -839,10 +847,7 @@ func (c *GINConfig) upgradeLegacyNumberParsers() error {
 
 	for _, t := range targets {
 		registered := registrations[t.path][t.index]
-		wire, _, err := decodeRegexWireParams(registered.Transformer.Params)
-		if err != nil {
-			return errors.Wrapf(err, "upgrade number parser of %s alias %q", registered.SourcePath, registered.Alias)
-		}
+		wire := t.wire
 		wire.NumberParser = regexNumberParserStrict
 		params, err := json.Marshal(wire)
 		if err != nil {
