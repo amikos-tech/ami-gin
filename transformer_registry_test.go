@@ -2,6 +2,8 @@ package gin
 
 import (
 	"encoding/json"
+	"math"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -579,6 +581,21 @@ func TestReconstructedRegexExtractIntGrammar(t *testing.T) {
 			if !ok || got.(float64) != want {
 				t.Errorf("reconstructed(%q) = %v, %v, want %v, true", in, got, ok, want)
 			}
+		}
+		// A long fraction (#113) gets the strconv value, not NaN.
+		longFraction := "0." + strings.Repeat("1", 320)
+		want, err := strconv.ParseFloat(longFraction, 64)
+		if err != nil {
+			t.Fatalf("strconv.ParseFloat(%.30q) error = %v", longFraction, err)
+		}
+		got, ok := fn("x: " + longFraction)
+		if !ok {
+			t.Fatalf("reconstructed(%.30q) ok = false, want true", longFraction)
+		}
+		gotFloat := got.(float64)
+		if math.IsNaN(gotFloat) || math.IsInf(gotFloat, 0) || math.Float64bits(gotFloat) != math.Float64bits(want) {
+			t.Errorf("reconstructed(%.30q) = %v (bits %#x), want finite %v (bits %#x)",
+				longFraction, gotFloat, math.Float64bits(gotFloat), want, math.Float64bits(want))
 		}
 	}
 }

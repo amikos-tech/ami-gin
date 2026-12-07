@@ -36,6 +36,27 @@ func TestParseRegexNumberGrammar(t *testing.T) {
 		})
 	}
 
+	// A long fraction (#113): the pre-#113 parser gave NaN for about 309
+	// fractional digits or more; the value must be the strconv one.
+	t.Run("accept/long-fraction", func(t *testing.T) {
+		in := "0." + strings.Repeat("1", 320)
+		want, err := strconv.ParseFloat(in, 64)
+		if err != nil {
+			t.Fatalf("strconv.ParseFloat(%.30q) error = %v", in, err)
+		}
+		got, ok := parseRegexNumber(in)
+		if !ok {
+			t.Fatalf("parseRegexNumber(%.30q) ok = false, want true", in)
+		}
+		if math.IsNaN(got) || math.IsInf(got, 0) {
+			t.Fatalf("parseRegexNumber(%.30q) = %v, want a finite value", in, got)
+		}
+		if math.Float64bits(got) != math.Float64bits(want) {
+			t.Fatalf("parseRegexNumber(%.30q) = %v (bits %#x), want %v (bits %#x)",
+				in, got, math.Float64bits(got), want, math.Float64bits(want))
+		}
+	})
+
 	rejected := []string{
 		"", "-", ".", "-.", "1.2.3", "..", "--5", "5-", "- 5",
 		"+5", "1e3", "1E3", "1.5e3", "0x10", "0x1p4", "1_000",
