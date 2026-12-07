@@ -784,8 +784,10 @@ func reconstructStoredTransformer(spec TransformerSpec) (FieldTransformer, *comp
 // upgradeLegacyNumberParsers registers a RegexExtractInt spec again with the
 // number_parser marker when a decoded config holds it without the marker or
 // with a value this reader does not know (#113). NewBuilder runs it, so the
-// builder writes values with parseRegexNumber and says so. The new spec keeps
-// pattern, group, source_pattern and frozen_unicode; only number_parser is set.
+// builder writes values with parseRegexNumber and says so. The new spec is a
+// compact buffer re-marshalled from the decoded fields (pattern, group,
+// source_pattern, frozen_unicode, number_parser=strict_decimal_v1); unknown
+// params keys and the original spacing are not kept.
 // The function and the degradation of each upgraded companion are computed
 // again from the new spec: the number-parser cause goes away, and any other
 // cause (legacy_unfrozen_regex, an unverified frozen pattern) stays.
