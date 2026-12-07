@@ -77,7 +77,12 @@ func mustDecodeRegexUnicode(t *testing.T, data []byte) *GINIndex {
 var (
 	regexUnicodeLegacyUpper = regexUnicodeRawSpec{"$.name", "upper", TransformerRegexExtract, `{"pattern":"(\\p{Lu}+)","group":1}`}
 	regexUnicodeLegacyN2    = regexUnicodeRawSpec{"$.ref", "n2", TransformerRegexExtractInt, `{"pattern":"(\\d+)\\p{Lu}","group":1}`}
-	regexUnicodeSafeNum     = regexUnicodeRawSpec{"$.code", "num", TransformerRegexExtractInt, `{"pattern":"order-(\\d+)","group":1}`}
+	// regexUnicodeSafeNum is the healthy control: a numeric spec with the
+	// number_parser marker that the builder writes (#113).
+	regexUnicodeSafeNum = regexUnicodeRawSpec{"$.code", "num", TransformerRegexExtractInt, `{"pattern":"order-(\\d+)","group":1,"number_parser":"strict_decimal_v1"}`}
+	// regexUnicodeUnmarkedNum is the same spec without the marker, as written
+	// before #113: it degrades with legacy_number_parser.
+	regexUnicodeUnmarkedNum = regexUnicodeRawSpec{"$.code", "num", TransformerRegexExtractInt, `{"pattern":"order-(\\d+)","group":1}`}
 )
 
 func requireRegexUnicodeDegraded(t *testing.T, idx *GINIndex, want map[string]DegradeReason) {

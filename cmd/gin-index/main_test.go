@@ -1073,15 +1073,13 @@ func TestRunInfoReportsDegradedCompanions(t *testing.T) {
 	out := stdout.String()
 	for _, want := range []string{
 		"Degraded companions",
+		"$.code alias num: legacy_number_parser: stored numbers come from the pre-#113 number parser, which is not correctly rounded and differs between CPUs; rebuild the index to restore pruning\n",
 		"$.name alias upper: legacy_unfrozen_regex: stored pattern has no frozen metadata and may depend on the Unicode tables of the reader; rebuild the index to restore pruning\n",
-		"$.ref alias n2: legacy_unfrozen_regex: stored pattern has no frozen metadata and may depend on the Unicode tables of the reader; rebuild the index to restore pruning\n",
+		"$.ref alias n2: legacy_unfrozen_regex: stored pattern has no frozen metadata and may depend on the Unicode tables of the reader; rebuild the index to restore pruning; stored numbers come from the pre-#113 number parser, which is not correctly rounded and differs between CPUs; rebuild the index to restore pruning\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("info output missing %q:\n%s", want, out)
 		}
-	}
-	if strings.Contains(out, "alias num") {
-		t.Fatalf("info output lists the healthy num companion:\n%s", out)
 	}
 }
 

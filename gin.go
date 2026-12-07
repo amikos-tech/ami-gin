@@ -508,6 +508,12 @@ const (
 	DegradeReasonRegexCompileTimeout DegradeReason = "regex_compile_timeout"
 	// DegradeReasonUnverifiedFrozenRegex: a regex marked as frozen still requests a Unicode-table operation.
 	DegradeReasonUnverifiedFrozenRegex DegradeReason = "unverified_frozen_regex"
+	// DegradeReasonLegacyNumberParser: a RegexExtractInt companion whose
+	// stored numbers come from the number parser that #113 replaced, or from a
+	// parser version this reader does not know. Rebuild the index to restore
+	// pruning. When the companion is degraded for another reason too, that
+	// reason is reported and its Detail names this cause.
+	DegradeReasonLegacyNumberParser DegradeReason = "legacy_number_parser"
 )
 
 // DegradedCompanion describes one companion that returns every row group for
@@ -763,9 +769,12 @@ func withRegisteredTransformerJSON(path, alias string, id TransformerID, params 
 // classes with non-ASCII ranges that the detector classifies conservatively
 // (for example [é-ü]). The stored params hold the frozen pattern, the original
 // pattern and the Unicode version, so every reader extracts like the builder.
-// Patterns the detector does not flag (for example order-(\d+)) keep their
-// params bytes. The params keys source_pattern and frozen_unicode are
-// reserved; registration rejects them.
+// A RegexExtract pattern the detector does not flag (for example order-(\d+))
+// keeps its params bytes. A RegexExtractInt spec always stores the reserved
+// key number_parser (value strict_decimal_v1), which names the number parser
+// of its values (#113); its stored params are a new compact buffer, so unknown
+// caller keys and caller spacing are not kept. The params keys source_pattern,
+// frozen_unicode and number_parser are reserved; registration rejects them.
 // In the stored params, pattern is the executable (frozen) pattern,
 // source_pattern is the original pattern, and frozen_unicode is provenance
 // only (readers do not use it to decide anything).
@@ -783,7 +792,7 @@ func WithRegisteredTransformer(path, alias string, id TransformerID, params []by
 		// applied again (or concurrently) and must see the caller's params.
 		var stored []byte
 		if id == TransformerRegexExtract || id == TransformerRegexExtractInt {
-			stored, err = freezeRegexTransformerParams(params)
+			stored, err = freezeRegexTransformerParams(id, params)
 			if err != nil {
 				return errors.Wrapf(err, "regex transformer for %s alias %q", canonicalPath, alias)
 			}
@@ -843,7 +852,11 @@ func WithRegexExtractTransformer(path, alias, pattern string, group int, opts ..
 // It registers TransformerRegexExtractInt with WithRegisteredTransformer, which
 // freezes a Unicode-sensitive pattern at registration. In the stored params,
 // pattern is the executable (frozen) pattern and source_pattern is the
-// original pattern; see WithRegisteredTransformer. Prepare query values with
+// original pattern; see WithRegisteredTransformer. The stored params also hold
+// number_parser, the reserved key that marks the number parser (#113): a
+// decoded index without it returns every row group for this companion, with
+// the reason legacy_number_parser, until it is rebuilt. The capture must be a
+// plain decimal number; see RegexExtractInt. Prepare query values with
 // Normalized, which runs the index's stored pattern.
 func WithRegexExtractIntTransformer(path, alias, pattern string, group int, opts ...TransformerOption) ConfigOption {
 	return withRegisteredTransformerJSON(path, alias, TransformerRegexExtractInt, RegexParams{Pattern: pattern, Group: group}, opts...)

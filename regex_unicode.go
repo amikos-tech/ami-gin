@@ -3,6 +3,7 @@ package gin
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"regexp/syntax"
 	"sort"
 	"strings"
@@ -24,22 +25,35 @@ import (
 // like the builder.
 
 // Reserved regex params keys. The builder owns them: registration rejects
-// params that already hold either key.
+// params that already hold any of them.
 const (
 	regexParamSourcePattern = "source_pattern"
 	regexParamFrozenUnicode = "frozen_unicode"
+	// regexParamNumberParser names the number parser of a RegexExtractInt
+	// spec (#113). The builder writes it with the value
+	// regexNumberParserStrict. A stored RegexExtractInt spec without it, or
+	// with a value this reader does not know, holds numbers from another
+	// parser, and its companion returns every row group.
+	regexParamNumberParser = "number_parser"
 )
+
+// regexNumberParserStrict is the value of number_parser for numbers parsed by
+// parseRegexNumber: plain decimal grammar, then strconv.ParseFloat.
+const regexNumberParserStrict = "strict_decimal_v1"
 
 // regexWireParams is the stored params layout of RegexExtract and
 // RegexExtractInt. Pattern is the executable pattern (frozen text for a
 // frozen spec). SourcePattern and FrozenUnicode are set only for a frozen
-// spec; they are omitted for patterns the builder did not freeze, so those
-// params keep their exact bytes. The exported RegexParams type is unchanged.
+// spec; they are omitted for patterns the builder did not freeze. NumberParser
+// is set only for RegexExtractInt specs that the builder wrote (#113); it is
+// omitted for RegexExtract specs and for legacy specs, so those params keep
+// their exact bytes. The exported RegexParams type is unchanged.
 type regexWireParams struct {
 	Pattern       string `json:"pattern"`
 	Group         int    `json:"group"`
 	SourcePattern string `json:"source_pattern,omitempty"`
 	FrozenUnicode string `json:"frozen_unicode,omitempty"`
+	NumberParser  string `json:"number_parser,omitempty"`
 }
 
 // isRegexTransformerSpec reports whether spec describes RegexExtract or
@@ -48,57 +62,76 @@ func isRegexTransformerSpec(spec TransformerSpec) bool {
 	return specIsTransformer(spec, TransformerRegexExtract, TransformerRegexExtractInt)
 }
 
+// regexReservedMembers holds the reserved members that regexReservedParamMembers
+// found: the raw value of each and whether the key was present.
+type regexReservedMembers struct {
+	source, frozen, numberParser          json.RawMessage
+	hasSource, hasFrozen, hasNumberParser bool
+}
+
 // regexReservedParamMembers scans the top-level members of raw in their
 // order and returns the reserved keys it holds. Keys match
 // case-insensitively, like encoding/json matches struct fields. A reserved
 // key present more than once (also with another case, or with the same
 // spelling) is an error: a map decode would keep only one of them, and which
-// one would depend on map order. The flags are still set on that error, so
-// registration rejects a repeated reserved key as reserved. JSON null holds
-// no members.
-func regexReservedParamMembers(raw json.RawMessage) (source, frozen json.RawMessage, hasSource, hasFrozen bool, err error) {
+// one would depend on map order. The number_parser key must also be spelled
+// exactly: a case-fold match with another spelling is an error even when it
+// is the only one (#113). The flags are still set on these errors, so
+// registration rejects such a key as reserved. JSON null holds no members.
+func regexReservedParamMembers(raw json.RawMessage) (regexReservedMembers, error) {
+	var found regexReservedMembers
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	tok, err := dec.Token()
 	if err != nil {
-		return nil, nil, false, false, errors.Wrap(err, "scan regex params")
+		return regexReservedMembers{}, errors.Wrap(err, "scan regex params")
 	}
 	if tok == nil {
-		return nil, nil, false, false, nil
+		return found, nil
 	}
 	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
-		return nil, nil, false, false, errors.New("regex params must be a JSON object")
+		return regexReservedMembers{}, errors.New("regex params must be a JSON object")
 	}
 	for dec.More() {
 		keyTok, err := dec.Token()
 		if err != nil {
-			return nil, nil, hasSource, hasFrozen, errors.Wrap(err, "scan regex params")
+			return regexReservedMembers{hasSource: found.hasSource, hasFrozen: found.hasFrozen, hasNumberParser: found.hasNumberParser}, errors.Wrap(err, "scan regex params")
 		}
 		key, _ := keyTok.(string)
 		var value json.RawMessage
 		if err := dec.Decode(&value); err != nil {
-			return nil, nil, hasSource, hasFrozen, errors.Wrap(err, "scan regex params")
+			return regexReservedMembers{hasSource: found.hasSource, hasFrozen: found.hasFrozen, hasNumberParser: found.hasNumberParser}, errors.Wrap(err, "scan regex params")
 		}
 		switch {
 		case strings.EqualFold(key, regexParamSourcePattern):
-			if hasSource {
-				return nil, nil, true, hasFrozen, errors.Errorf("regex params hold %s more than once", regexParamSourcePattern)
+			if found.hasSource {
+				return regexReservedMembers{hasSource: true, hasFrozen: found.hasFrozen, hasNumberParser: found.hasNumberParser}, errors.Errorf("regex params hold %s more than once", regexParamSourcePattern)
 			}
-			source, hasSource = value, true
+			found.source, found.hasSource = value, true
 		case strings.EqualFold(key, regexParamFrozenUnicode):
-			if hasFrozen {
-				return nil, nil, hasSource, true, errors.Errorf("regex params hold %s more than once", regexParamFrozenUnicode)
+			if found.hasFrozen {
+				return regexReservedMembers{hasSource: found.hasSource, hasFrozen: true, hasNumberParser: found.hasNumberParser}, errors.Errorf("regex params hold %s more than once", regexParamFrozenUnicode)
 			}
-			frozen, hasFrozen = value, true
+			found.frozen, found.hasFrozen = value, true
+		case strings.EqualFold(key, regexParamNumberParser):
+			if found.hasNumberParser {
+				return regexReservedMembers{hasSource: found.hasSource, hasFrozen: found.hasFrozen, hasNumberParser: true}, errors.Errorf("regex params hold %s more than once", regexParamNumberParser)
+			}
+			if key != regexParamNumberParser {
+				return regexReservedMembers{hasSource: found.hasSource, hasFrozen: found.hasFrozen, hasNumberParser: true}, errors.Errorf("regex params spell %s with a different spelling: %q", regexParamNumberParser, key)
+			}
+			found.numberParser, found.hasNumberParser = value, true
 		}
 	}
-	return source, frozen, hasSource, hasFrozen, nil
+	return found, nil
 }
 
 // decodeRegexWireParams decodes stored regex params. marked reports a frozen
 // spec (source_pattern or frozen_unicode present). A marked spec must hold
 // both keys, each once and as a non-empty JSON string. Any frozen_unicode
 // value is accepted: an unfamiliar Unicode version never disables a frozen
-// pattern.
+// pattern. A number_parser member must be a non-empty JSON string; any value
+// is accepted here, because an unknown value is the business of
+// classifyRegexCompanion (fail open, not a format error).
 func decodeRegexWireParams(raw json.RawMessage) (regexWireParams, bool, error) {
 	var params regexWireParams
 	if err := json.Unmarshal(raw, &params); err != nil {
@@ -107,26 +140,35 @@ func decodeRegexWireParams(raw json.RawMessage) (regexWireParams, bool, error) {
 	if params.Group < 0 {
 		return regexWireParams{}, false, errors.New("regex group must be non-negative")
 	}
-	source, frozen, hasSource, hasFrozen, err := regexReservedParamMembers(raw)
+	members, err := regexReservedParamMembers(raw)
 	if err != nil {
 		return regexWireParams{}, false, err
 	}
-	if !hasSource && !hasFrozen {
+	if members.hasNumberParser && !regexNonEmptyJSONString(members.numberParser) {
+		return regexWireParams{}, false, errors.Errorf("%s must be a non-empty string", regexParamNumberParser)
+	}
+	if !members.hasSource && !members.hasFrozen {
 		return params, false, nil
 	}
-	if !hasSource || !hasFrozen {
+	if !members.hasSource || !members.hasFrozen {
 		return regexWireParams{}, false, errors.Errorf("incomplete frozen metadata: %s and %s must both be present", regexParamSourcePattern, regexParamFrozenUnicode)
 	}
 	for _, field := range []struct {
 		name  string
 		value json.RawMessage
-	}{{regexParamSourcePattern, source}, {regexParamFrozenUnicode, frozen}} {
-		var s string
-		if len(field.value) == 0 || field.value[0] != '"' || json.Unmarshal(field.value, &s) != nil || s == "" {
+	}{{regexParamSourcePattern, members.source}, {regexParamFrozenUnicode, members.frozen}} {
+		if !regexNonEmptyJSONString(field.value) {
 			return regexWireParams{}, false, errors.Errorf("incomplete frozen metadata: %s must be a non-empty string", field.name)
 		}
 	}
 	return params, true, nil
+}
+
+// regexNonEmptyJSONString reports whether value is a JSON string that is not
+// empty.
+func regexNonEmptyJSONString(value json.RawMessage) bool {
+	var s string
+	return len(value) > 0 && value[0] == '"' && json.Unmarshal(value, &s) == nil && s != ""
 }
 
 // regexTableSensitive reports whether pattern may depend on the Unicode
@@ -582,42 +624,50 @@ func freezeRegexNode(re *syntax.Regexp) *syntax.Regexp {
 
 // freezeRegexTransformerParams runs at registration of RegexExtract and
 // RegexExtractInt (never on Decode). It rejects the builder-owned keys
-// source_pattern and frozen_unicode. For a pattern the detector does not flag
-// it returns nil: the caller keeps its params bytes exactly. A flagged
-// pattern is frozen with this toolchain's tables, and the returned params are
-// a new buffer with the frozen pattern plus the original pattern and
-// unicode.Version.
-func freezeRegexTransformerParams(params []byte) ([]byte, error) {
+// source_pattern, frozen_unicode and number_parser, for both IDs and in every
+// spelling. For a RegexExtract pattern the detector does not flag it returns
+// nil: the caller keeps its params bytes exactly. A flagged pattern is frozen
+// with this toolchain's tables, and the returned params are a new buffer with
+// the frozen pattern plus the original pattern and unicode.Version. A
+// RegexExtractInt spec never returns nil: its params always get number_parser
+// (#113), so the result is a new compact buffer with pattern, group, the frozen
+// fields when the pattern was flagged, and number_parser. Unknown caller keys
+// and caller spacing are not kept for it.
+func freezeRegexTransformerParams(id TransformerID, params []byte) ([]byte, error) {
 	// Any value of a reserved key (also "" or null) is rejected, also when
-	// the key repeats. Other scan errors are reported by
+	// the key repeats or has another case. Other scan errors are reported by
 	// decodeRegexWireParams below.
-	if _, _, hasSource, hasFrozen, _ := regexReservedParamMembers(params); hasSource || hasFrozen {
-		return nil, errors.Errorf("regex params must not set %s or %s: the builder owns these fields", regexParamSourcePattern, regexParamFrozenUnicode)
+	if members, _ := regexReservedParamMembers(params); members.hasSource || members.hasFrozen || members.hasNumberParser {
+		return nil, errors.Errorf("regex params must not set %s, %s or %s: the builder owns these fields", regexParamSourcePattern, regexParamFrozenUnicode, regexParamNumberParser)
 	}
 	wire, _, err := decodeRegexWireParams(params)
 	if err != nil {
 		return nil, err
 	}
-	if !regexTableSensitive(wire.Pattern) {
+	numeric := id == TransformerRegexExtractInt
+	stored := regexWireParams{Pattern: wire.Pattern, Group: wire.Group}
+	if numeric {
+		stored.NumberParser = regexNumberParserStrict
+	}
+	if regexTableSensitive(wire.Pattern) {
+		frozen, err := freezeRegexPattern(wire.Pattern, maxConfigSize)
+		if err != nil {
+			return nil, errors.Wrap(err, "freeze regex pattern")
+		}
+		if err := verifyFrozenRegexText(frozen); err != nil {
+			return nil, errors.Wrapf(err, "frozen regex %q fails verification", frozen)
+		}
+		stored.Pattern = frozen
+		stored.SourcePattern = wire.Pattern
+		stored.FrozenUnicode = unicode.Version
+	} else if !numeric {
 		return nil, nil
 	}
-	frozen, err := freezeRegexPattern(wire.Pattern, maxConfigSize)
+	storedParams, err := json.Marshal(stored)
 	if err != nil {
-		return nil, errors.Wrap(err, "freeze regex pattern")
+		return nil, errors.Wrap(err, "marshal regex params")
 	}
-	if err := verifyFrozenRegexText(frozen); err != nil {
-		return nil, errors.Wrapf(err, "frozen regex %q fails verification", frozen)
-	}
-	frozenParams, err := json.Marshal(regexWireParams{
-		Pattern:       frozen,
-		Group:         wire.Group,
-		SourcePattern: wire.Pattern,
-		FrozenUnicode: unicode.Version,
-	})
-	if err != nil {
-		return nil, errors.Wrap(err, "marshal frozen regex params")
-	}
-	return frozenParams, nil
+	return storedParams, nil
 }
 
 // companionDegradation records why a companion returns every row group. It is
@@ -651,6 +701,13 @@ func regexDegradedPlaceholder(any) (any, bool) { return nil, false }
 //   - pattern does not compile: regex_compile_failed
 //   - compile timed out: regex_compile_timeout
 //   - unmarked spec the detector flags: legacy_unfrozen_regex
+//   - RegexExtractInt spec without number_parser=strict_decimal_v1 (or with a
+//     value this reader does not know): legacy_number_parser (#113)
+//
+// A RegexExtractInt spec that is also degraded for one of the first four
+// reasons reports that reason, and its Detail also names the number-parser
+// cause: one entry, no cause lost. The number_parser key is not valid on a
+// RegexExtract spec; that is an error.
 //
 // A degraded companion keeps its compiled function when the pattern
 // compiled, so a decoded config reused by NewBuilder extracts as before #115.
@@ -663,6 +720,27 @@ func classifyRegexCompanion(spec TransformerSpec) (FieldTransformer, *companionD
 	params, marked, err := decodeRegexWireParams(spec.Params)
 	if err != nil {
 		return nil, nil, err
+	}
+	numberParserDetail := ""
+	switch {
+	case spec.ID == TransformerRegexExtract && params.NumberParser != "":
+		return nil, nil, errors.Errorf("%s is valid on a regex_extract_int spec only", regexParamNumberParser)
+	case spec.ID == TransformerRegexExtractInt && params.NumberParser == "":
+		numberParserDetail = "stored numbers come from the pre-#113 number parser, which is not correctly rounded and differs between CPUs; rebuild the index to restore pruning"
+	case spec.ID == TransformerRegexExtractInt && params.NumberParser != regexNumberParserStrict:
+		numberParserDetail = fmt.Sprintf("%s value %q is unknown to this reader; upgrade the library or rebuild the index", regexParamNumberParser, params.NumberParser)
+	}
+	// finish adds the number-parser cause to the degradation of any return
+	// path. A #115 reason keeps its code and its placeholder flag.
+	finish := func(degraded *companionDegradation) *companionDegradation {
+		switch {
+		case numberParserDetail == "":
+			return degraded
+		case degraded == nil:
+			return &companionDegradation{reason: DegradeReasonLegacyNumberParser, detail: numberParserDetail}
+		}
+		degraded.detail += "; " + numberParserDetail
+		return degraded
 	}
 	var degraded *companionDegradation
 	if marked {
@@ -680,7 +758,7 @@ func classifyRegexCompanion(spec TransformerSpec) (FieldTransformer, *companionD
 			}
 		}
 		degraded.placeholder = true
-		return regexDegradedPlaceholder, degraded, nil
+		return regexDegradedPlaceholder, finish(degraded), nil
 	}
 	if degraded == nil && !marked && regexTableSensitive(params.Pattern) {
 		degraded = &companionDegradation{
@@ -688,7 +766,7 @@ func classifyRegexCompanion(spec TransformerSpec) (FieldTransformer, *companionD
 			detail: "stored pattern has no frozen metadata and may depend on the Unicode tables of the reader; rebuild the index to restore pruning",
 		}
 	}
-	return regexExtractFunc(re, params.Group, spec.ID == TransformerRegexExtractInt), degraded, nil
+	return regexExtractFunc(re, params.Group, spec.ID == TransformerRegexExtractInt), finish(degraded), nil
 }
 
 // reconstructStoredTransformer rebuilds the function of a stored spec. A

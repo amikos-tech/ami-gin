@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"unicode"
 )
@@ -26,24 +27,32 @@ func TestRegexUnicodeLegacyRegexGoldens(t *testing.T) {
 	all := []int{0, 1, 2, 3}
 	for _, path := range regexUnicodeLegacyRegexGoldens {
 		idx := mustDecodeRegexUnicode(t, readTestFile(t, path))
+		// The goldens predate #113: their numeric companions carry no
+		// number_parser marker, so $.code#num is degraded too. The list is
+		// sorted by source path, then alias.
 		requireRegexUnicodeDegraded(t, idx, map[string]DegradeReason{
+			"$.code#num":   DegradeReasonLegacyNumberParser,
 			"$.name#upper": DegradeReasonLegacyUnfrozenRegex,
 			"$.ref#n2":     DegradeReasonLegacyUnfrozenRegex,
 		})
 		got := idx.DegradedCompanions()
-		if got[0].Alias != "upper" || got[1].Alias != "n2" {
+		if got[0].Alias != "num" || got[1].Alias != "upper" || got[2].Alias != "n2" {
 			t.Fatalf("%s: DegradedCompanions order %+v", path, got)
 		}
+		// n2 is degraded for both causes: one entry, the #115 reason, both
+		// causes in Detail.
+		if !strings.Contains(got[2].Detail, "Unicode tables") || !strings.Contains(got[2].Detail, "pre-#113") {
+			t.Fatalf("%s: n2 detail %q must name both causes", path, got[2].Detail)
+		}
 		for _, query := range regexUnicodeQueries() {
-			predicate := query.predicates[0]
-			if predicate.Path == "$.code" || len(query.predicates) > 1 {
+			if len(query.predicates) > 1 {
 				continue
 			}
 			if rows := idx.Evaluate(query.predicates).ToSlice(); !reflect.DeepEqual(rows, all) {
 				t.Errorf("%s: %s = %v, want every row group", path, query.name, rows)
 			}
 		}
-		requireRows(t, idx, EQ("$.code", As("num", float64(7))), []int{0, 3})
+		requireRows(t, idx, EQ("$.code", As("num", float64(7))), all)
 		if rows := idx.Evaluate([]Predicate{EQ("$.name", Normalized("upper", "ABCꟜ")), EQ("$.status", "error")}).ToSlice(); !reflect.DeepEqual(rows, []int{0, 2}) {
 			t.Errorf("%s: upper AND status error = %v, want [0 2]", path, rows)
 		}
@@ -57,18 +66,34 @@ func TestRegexUnicodeLegacySafeGolden(t *testing.T) {
 	if string(configParams) != regexUnicodeSafeNumParamsBytes || string(repParams) != regexUnicodeSafeNumParamsBytes {
 		t.Fatalf("stored params: config %s, representation %s", configParams, repParams)
 	}
-	requireRows(t, idx, EQ("$.code", As("num", float64(7))), []int{0, 3})
+	// The golden predates #113: its numeric companion has no number_parser
+	// marker, so it returns every row group until the index is rebuilt.
+	requireRegexUnicodeDegraded(t, idx, map[string]DegradeReason{"$.code#num": DegradeReasonLegacyNumberParser})
+	requireRows(t, idx, EQ("$.code", As("num", float64(7))), []int{0, 1, 2, 3})
 	if unicode.Version != regexUnicodeV15 {
 		t.Logf("byte identity is checked on 15.0.0 only (running %s)", unicode.Version)
 		return
 	}
+	// The legacy bytes are kept exactly through Decode and Encode.
+	if data := mustEncodeUncompressed(t, idx); !bytes.Equal(data, golden) {
+		t.Fatalf("Decode -> Encode is %d bytes, golden %d: legacy bytes must be kept", len(data), len(golden))
+	}
+	// The current builder writes the same index with the marker as its only
+	// difference, and the companion is healthy.
 	cfg, err := NewConfig(WithRegexExtractIntTransformer("$.code", "num", regexUnicodeCodePattern, 1, WithTransformerFailureMode(IngestFailureSoft)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if data := mustEncodeUncompressed(t, buildRegexUnicodeIndex(t, cfg)); !bytes.Equal(data, golden) {
-		t.Fatalf("current builder writes %d bytes, pre-#115 golden has %d: safe patterns must stay byte-identical", len(data), len(golden))
+	current := mustDecodeRegexUnicode(t, mustEncodeUncompressed(t, buildRegexUnicodeIndex(t, cfg)))
+	if got := current.DegradedCompanions(); len(got) != 0 {
+		t.Fatalf("current builder: DegradedCompanions = %+v, want none", got)
 	}
+	currentConfig, currentRep := regexUnicodeSectionParams(t, current, "num")
+	wantParams := strings.TrimSuffix(regexUnicodeSafeNumParamsBytes, "}") + `,"number_parser":"strict_decimal_v1"}`
+	if string(currentConfig) != wantParams || string(currentRep) != wantParams {
+		t.Fatalf("current params: config %s, representation %s, want legacy bytes plus the marker %s", currentConfig, currentRep, wantParams)
+	}
+	requireRows(t, current, EQ("$.code", As("num", float64(7))), []int{0, 3})
 }
 
 func TestRegexUnicodeLegacyGarayGolden(t *testing.T) {

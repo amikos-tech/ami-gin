@@ -164,7 +164,7 @@ func (idx *GINIndex) checkRepresentationSpecs(cfg *GINConfig) error {
 }
 
 // regexWireParamsAgree compares two regex params payloads as decoded wire
-// params (pattern, group, source_pattern, frozen_unicode). JSON value
+// params (pattern, group, source_pattern, frozen_unicode, number_parser). JSON value
 // equality is not enough: {"pattern":"a","PATTERN":"b"} and
 // {"PATTERN":"b","pattern":"a"} are equal JSON objects, but encoding/json
 // keeps the last case-insensitive match, so they decode to different
@@ -200,6 +200,7 @@ func regexWireParamsDiff(representation, config regexWireParams) string {
 	}
 	addString(regexParamSourcePattern, representation.SourcePattern, config.SourcePattern)
 	addString(regexParamFrozenUnicode, representation.FrozenUnicode, config.FrozenUnicode)
+	addString(regexParamNumberParser, representation.NumberParser, config.NumberParser)
 	return strings.Join(diffs, ", ")
 }
 
