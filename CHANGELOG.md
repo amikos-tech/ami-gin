@@ -81,9 +81,14 @@
   `-Inf` and `NaN`; it now returns `ok=false` for them. It already rejected an
   empty capture, spaces, `0x10` and a number that overflows float64.
 - Behaviour change of the stored function (#113): it already rejected the forms
-  above. The one exception is a capture that overflows float64 (about 309
-  digits or more): the old stored parser indexed it as `+Inf`. It now returns
-  `ok=false`, so the document gets no value for that companion.
+  above. Two long captures change. Before, a capture that overflowed float64
+  (about 309 integer digits or more) gave `+Inf` or `-Inf`, and a fraction of
+  about 309 digits or more gave `NaN`. The builder rejected both as a
+  non-finite numeric value (an ingest error in the numeric layer, under
+  `NumericFailureMode`). Now an overflowing capture returns `ok=false`, so the
+  companion's transformer `FailureMode` applies: in hard mode (the default)
+  `AddDocument` fails, and in soft mode only that companion value is skipped.
+  A long fraction now gets its correctly rounded value.
 - New reserved regex params key `number_parser` (#113). Every `RegexExtractInt`
   spec that the builder writes stores `"number_parser":"strict_decimal_v1"`;
   `RegexExtract` (string) specs never do. Registration rejects the key, and
