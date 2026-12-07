@@ -74,31 +74,71 @@ func TestNewBuilderUpgradeMarksLegacyNumber(t *testing.T) {
 }
 
 // TestNewBuilderUpgradeKeepsOtherDegradation: the upgrade clears only the
-// number-parser cause. A numeric spec that is also legacy_unfrozen_regex stays
-// degraded for that reason, and its Detail no longer names the number parser.
+// number-parser cause. A numeric spec that is also legacy_unfrozen_regex or
+// unverified_frozen_regex stays degraded for that reason, and its Detail no
+// longer names the number parser.
 func TestNewBuilderUpgradeKeepsOtherDegradation(t *testing.T) {
-	decoded := regexNumberBuilderDecodedLegacy(t)
-	for _, entry := range decoded.DegradedCompanions() {
-		if entry.Alias == "n2" && !strings.Contains(entry.Detail, "pre-#113") {
-			t.Fatalf("setup: decoded n2 detail %q must name the number-parser cause", entry.Detail)
+	t.Run("legacy_unfrozen_regex", func(t *testing.T) {
+		decoded := regexNumberBuilderDecodedLegacy(t)
+		for _, entry := range decoded.DegradedCompanions() {
+			if entry.Alias == "n2" && !strings.Contains(entry.Detail, "pre-#113") {
+				t.Fatalf("setup: decoded n2 detail %q must name the number-parser cause", entry.Detail)
+			}
 		}
-	}
-	built := buildRegexUnicodeIndex(t, *decoded.Config)
-	got := built.DegradedCompanions()
-	if len(got) != 1 || got[0].Alias != "n2" || got[0].Reason != DegradeReasonLegacyUnfrozenRegex {
-		t.Fatalf("DegradedCompanions = %+v, want only n2 as legacy_unfrozen_regex", got)
-	}
-	if strings.Contains(got[0].Detail, "pre-#113") || !strings.Contains(got[0].Detail, "Unicode tables") {
-		t.Fatalf("n2 detail %q: want the legacy_unfrozen_regex detail only", got[0].Detail)
-	}
-	// The pattern is kept: the n2 spec has the marker and the same pattern.
-	roundTrip := mustDecodeRegexUnicode(t, mustEncodeUncompressed(t, built))
-	configParams, repParams := regexUnicodeSectionParams(t, roundTrip, "n2")
-	if string(configParams) != regexNumberBuilderMarkedRef || string(repParams) != regexNumberBuilderMarkedRef {
-		t.Fatalf("n2 params: config %s, representation %s, want %s", configParams, repParams, regexNumberBuilderMarkedRef)
-	}
-	// Still degraded: every row group for a predicate on it.
-	requireRows(t, built, EQ("$.ref", As("n2", float64(1))), []int{0, 1, 2, 3})
+		built := buildRegexUnicodeIndex(t, *decoded.Config)
+		got := built.DegradedCompanions()
+		if len(got) != 1 || got[0].Alias != "n2" || got[0].Reason != DegradeReasonLegacyUnfrozenRegex {
+			t.Fatalf("DegradedCompanions = %+v, want only n2 as legacy_unfrozen_regex", got)
+		}
+		if strings.Contains(got[0].Detail, "pre-#113") || !strings.Contains(got[0].Detail, "Unicode tables") {
+			t.Fatalf("n2 detail %q: want the legacy_unfrozen_regex detail only", got[0].Detail)
+		}
+		// The pattern is kept: the n2 spec has the marker and the same pattern.
+		roundTrip := mustDecodeRegexUnicode(t, mustEncodeUncompressed(t, built))
+		configParams, repParams := regexUnicodeSectionParams(t, roundTrip, "n2")
+		if string(configParams) != regexNumberBuilderMarkedRef || string(repParams) != regexNumberBuilderMarkedRef {
+			t.Fatalf("n2 params: config %s, representation %s, want %s", configParams, repParams, regexNumberBuilderMarkedRef)
+		}
+		// Still degraded: every row group for a predicate on it.
+		requireRows(t, built, EQ("$.ref", As("n2", float64(1))), []int{0, 1, 2, 3})
+
+	})
+
+	// A frozen spec that fails verifyFrozenRegexText (its pattern holds \p) is
+	// degraded but is not a placeholder, so the upgrade marks it and
+	// classifies it again.
+	t.Run("unverified_frozen_regex", func(t *testing.T) {
+		spec := regexUnicodeRawSpec{"$.code", "num", TransformerRegexExtractInt,
+			`{"pattern":"order-([0-9]+)\\p{Lu}*","group":1,"source_pattern":"order-([0-9]+)\\p{Lu}*","frozen_unicode":"17.0.0"}`}
+		decoded := mustDecodeRegexUnicode(t, regexUnicodeRawIndex(t, spec))
+		before := decoded.DegradedCompanions()
+		if len(before) != 1 || before[0].Reason != DegradeReasonUnverifiedFrozenRegex || !strings.Contains(before[0].Detail, "pre-#113") {
+			t.Fatalf("setup: decoded DegradedCompanions = %+v, want unverified_frozen_regex naming the number-parser cause", before)
+		}
+
+		built := buildRegexUnicodeIndex(t, *decoded.Config)
+		got := built.DegradedCompanions()
+		if len(got) != 1 || got[0].Alias != "num" || got[0].Reason != DegradeReasonUnverifiedFrozenRegex {
+			t.Fatalf("DegradedCompanions = %+v, want only num as unverified_frozen_regex", got)
+		}
+		if strings.Contains(got[0].Detail, "pre-#113") {
+			t.Fatalf("num detail %q: want the unverified_frozen_regex detail only", got[0].Detail)
+		}
+
+		roundTrip := mustDecodeRegexUnicode(t, mustEncodeUncompressed(t, built))
+		if !reflect.DeepEqual(got, roundTrip.DegradedCompanions()) {
+			t.Fatalf("Finalize DegradedCompanions = %+v, Decode(Encode) = %+v", got, roundTrip.DegradedCompanions())
+		}
+		want := regexWireParams{Pattern: `order-([0-9]+)\p{Lu}*`, Group: 1, SourcePattern: `order-([0-9]+)\p{Lu}*`, FrozenUnicode: "17.0.0", NumberParser: regexNumberParserStrict}
+		configParams, repParams := regexUnicodeSectionParams(t, roundTrip, "num")
+		for _, stored := range []json.RawMessage{configParams, repParams} {
+			wire, _, err := decodeRegexWireParams(stored)
+			if err != nil || wire != want {
+				t.Fatalf("stored params %s: %+v err %v, want %+v", stored, wire, err, want)
+			}
+		}
+		requireRows(t, built, EQ("$.code", As("num", float64(8))), []int{0, 1, 2, 3})
+	})
 }
 
 // TestNewBuilderUpgradeRejectsPlaceholder: a companion whose regex did not
