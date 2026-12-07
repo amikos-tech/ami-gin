@@ -38,7 +38,7 @@ func TestParseRegexNumberGrammar(t *testing.T) {
 
 	rejected := []string{
 		"", "-", ".", "-.", "1.2.3", "..", "--5", "5-", "- 5",
-		"+5", "1e3", "1E3", "1.5e3", "0x10", "1_000",
+		"+5", "1e3", "1E3", "1.5e3", "0x10", "0x1p4", "1_000",
 		"Inf", "-Inf", "+Inf", "NaN", "nan", "infinity",
 		" 5", "5 ", "5\n", "\t5",
 		"٣", // ARABIC-INDIC DIGIT THREE: strconv would not take it either, the grammar must not
@@ -162,7 +162,7 @@ func TestParseRegexNumberBits(t *testing.T) {
 
 func TestRegexExtractIntRejectsNarrowedGrammar(t *testing.T) {
 	fn := RegexExtractInt(`x: (\S+)`, 1)
-	for _, in := range []string{"x: 1e3", "x: +5", "x: Inf", "x: NaN", "x: 1E3", "x: 0x10", "x: 1_000"} {
+	for _, in := range []string{"x: 1e3", "x: +5", "x: Inf", "x: NaN", "x: 1E3", "x: 0x10", "x: 0x1p4", "x: 1_000", "x: -Inf"} {
 		t.Run(in, func(t *testing.T) {
 			if got, ok := fn(in); ok {
 				t.Fatalf("RegexExtractInt(%q) = %v, ok = true, want ok = false", in, got)

@@ -76,10 +76,14 @@
   on the other could prune a matching row group.
 - Behaviour change (#113): `gin.RegexExtractInt` accepts only a plain decimal
   capture: an optional leading minus sign, ASCII digits, at most one dot, and
-  at least one digit. It now returns `ok=false` for `+5`, `1e3`, `1E3`, `0x10`,
-  `1_000`, `Inf`, `NaN`, spaces, an empty capture and a number that overflows
-  float64. The signature is the same. The stored function already rejected these
-  forms.
+  at least one digit. The signature is the same. It used `strconv.ParseFloat`
+  directly, so it also accepted `+5`, `1e3`, `1E3`, `0x1p4`, `1_000`, `Inf`,
+  `-Inf` and `NaN`; it now returns `ok=false` for them. It already rejected an
+  empty capture, spaces, `0x10` and a number that overflows float64.
+- Behaviour change of the stored function (#113): it already rejected the forms
+  above. The one exception is a capture that overflows float64 (about 309
+  digits or more): the old stored parser indexed it as `+Inf`. It now returns
+  `ok=false`, so the document gets no value for that companion.
 - New reserved regex params key `number_parser` (#113). Every `RegexExtractInt`
   spec that the builder writes stores `"number_parser":"strict_decimal_v1"`;
   `RegexExtract` (string) specs never do. Registration rejects the key, and
