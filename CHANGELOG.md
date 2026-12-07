@@ -123,7 +123,9 @@
   For `RegexExtract` (string) companions, patterns that the detector does not
   flag, such as `order-(\d+)`, are stored byte for byte as before.
   `RegexExtractInt` companions also store the reserved `number_parser` key
-  (#113). The wire format stays v11. `Normalized` runs the
+  (#113): such a spec is stored as a new compact JSON buffer (pattern, group,
+  the frozen fields if any, and `number_parser`), so unknown params keys and
+  the original spacing are not kept. The wire format stays v11. `Normalized` runs the
   stored pattern. An `As` value that you prepare with `gin.RegexExtract(p, g)(raw)`
   on another Go version can still differ.
 - On upgraded readers, legacy regex companions without frozen metadata stop
