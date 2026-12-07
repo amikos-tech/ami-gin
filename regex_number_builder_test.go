@@ -263,7 +263,10 @@ func TestNewBuilderUpgradeSizeCheckAfterMarker(t *testing.T) {
 	})
 
 	t.Run("representation section", func(t *testing.T) {
-		const specs = 10
+		// 100 specs keep each padded pattern near 10 KB. With 10 specs a
+		// pattern is near 100 KB, and under -race its compile can pass the
+		// 100 ms regex compile timeout on a CI runner.
+		const specs = 100
 		build := func(padding int) GINConfig {
 			// An optional literal ahead of the capture pads the pattern; the
 			// document still matches.
