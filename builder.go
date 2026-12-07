@@ -229,9 +229,12 @@ func WithCodec(codec DocIDCodec) BuilderOption {
 }
 
 // NewBuilder creates a builder. A RegexExtractInt companion in a decoded config
-// that lacks the number_parser marker (#113) is registered again with the
-// marker, so the builder writes numbers with the parser it uses; see
-// upgradeLegacyNumberParsers. The decoded config is not changed.
+// that lacks the number_parser marker (#113), or holds a value this reader
+// does not know, is registered again with the marker, so the builder writes
+// numbers with the parser it uses; see upgradeLegacyNumberParsers. A
+// placeholder companion (its regex did not compile, or the compile timed out,
+// at Decode) is not upgraded, and NewBuilder still rejects it. The decoded
+// config is not changed.
 func NewBuilder(config GINConfig, numRGs int, opts ...BuilderOption) (*GINBuilder, error) {
 	return newBuilder(config, numRGs, true, opts...)
 }
