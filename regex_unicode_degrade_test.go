@@ -62,7 +62,7 @@ func regexUnicodeRawConfig(t *testing.T, specs ...regexUnicodeRawSpec) GINConfig
 // returns the uncompressed encoded bytes.
 func regexUnicodeRawIndex(t *testing.T, specs ...regexUnicodeRawSpec) []byte {
 	t.Helper()
-	return mustEncodeUncompressed(t, buildRegexUnicodeIndex(t, regexUnicodeRawConfig(t, specs...)))
+	return mustEncodeUncompressed(t, buildRegexUnicodeLegacyIndex(t, regexUnicodeRawConfig(t, specs...)))
 }
 
 func mustDecodeRegexUnicode(t *testing.T, data []byte) *GINIndex {
@@ -268,7 +268,7 @@ func TestRegexUnicodeDecodeRejectsInvalidParams(t *testing.T) {
 		}
 
 		// Representation-only: the config no longer lists the spec.
-		idx := buildRegexUnicodeIndex(t, regexUnicodeRawConfig(t, spec, regexUnicodeSafeNum))
+		idx := buildRegexUnicodeLegacyIndex(t, regexUnicodeRawConfig(t, spec, regexUnicodeSafeNum))
 		other := regexUnicodeRawConfig(t, regexUnicodeSafeNum)
 		idx.Config = &other
 		if _, err := Decode(mustEncodeUncompressed(t, idx)); !errors.Is(err, ErrInvalidFormat) {
@@ -287,7 +287,7 @@ func TestRegexUnicodeDecodeRejectsInvalidParams(t *testing.T) {
 }
 
 func TestRegexUnicodeRepresentationOnlyDegrades(t *testing.T) {
-	idx := buildRegexUnicodeIndex(t, regexUnicodeRawConfig(t, regexUnicodeLegacyUpper, regexUnicodeSafeNum))
+	idx := buildRegexUnicodeLegacyIndex(t, regexUnicodeRawConfig(t, regexUnicodeLegacyUpper, regexUnicodeSafeNum))
 	other := regexUnicodeRawConfig(t, regexUnicodeSafeNum)
 	idx.Config = &other
 	decoded := mustDecodeRegexUnicode(t, mustEncodeUncompressed(t, idx))
@@ -596,7 +596,7 @@ func TestRegexUnicodeSectionsDecodeToSameParams(t *testing.T) {
 			t.Fatalf("%s: setup: the payloads must be equal JSON values", tc.name)
 		}
 		spec := regexUnicodeRawSpec{"$.name", "upper", TransformerRegexExtract, tc.config}
-		idx := buildRegexUnicodeIndex(t, regexUnicodeRawConfig(t, spec, regexUnicodeSafeNum))
+		idx := buildRegexUnicodeLegacyIndex(t, regexUnicodeRawConfig(t, spec, regexUnicodeSafeNum))
 		found := false
 		for i := range idx.representations {
 			if idx.representations[i].Alias == "upper" {
@@ -649,7 +649,7 @@ func TestRegexUnicodeParamsDiffNamesFields(t *testing.T) {
 func TestRegexUnicodeDecodeErrorKeepsCause(t *testing.T) {
 	spec := regexUnicodeRawSpec{"$.name", "upper", TransformerRegexExtract, `{"pattern":"([A-Z]+)","group":"1"}`}
 	configBacked := regexUnicodeRawIndex(t, spec, regexUnicodeSafeNum)
-	idx := buildRegexUnicodeIndex(t, regexUnicodeRawConfig(t, spec, regexUnicodeSafeNum))
+	idx := buildRegexUnicodeLegacyIndex(t, regexUnicodeRawConfig(t, spec, regexUnicodeSafeNum))
 	other := regexUnicodeRawConfig(t, regexUnicodeSafeNum)
 	idx.Config = &other
 	representationOnly := mustEncodeUncompressed(t, idx)

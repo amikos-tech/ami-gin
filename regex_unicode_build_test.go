@@ -92,7 +92,12 @@ func regexUnicodeRegisteredConfig(t *testing.T) GINConfig {
 // must be accepted (soft failure mode, R2).
 func buildRegexUnicodeIndex(t *testing.T, cfg GINConfig) *GINIndex {
 	t.Helper()
-	builder := mustNewBuilder(t, cfg, len(regexUnicodeDocs))
+	return buildRegexUnicodeIndexWith(t, mustNewBuilder(t, cfg, len(regexUnicodeDocs)))
+}
+
+// buildRegexUnicodeIndexWith adds the fixture docs to builder and finalizes.
+func buildRegexUnicodeIndexWith(t *testing.T, builder *GINBuilder) *GINIndex {
+	t.Helper()
 	for rg, doc := range regexUnicodeDocs {
 		if err := builder.AddDocument(DocID(rg), []byte(doc)); err != nil {
 			t.Fatalf("AddDocument(%d): %v", rg, err)
@@ -105,11 +110,24 @@ func buildRegexUnicodeIndex(t *testing.T, cfg GINConfig) *GINIndex {
 	return idx
 }
 
+// mustNewLegacyBuilder is mustNewBuilder without the number-parser upgrade
+// (#113): unmarked RegexExtractInt specs of a raw fixture stay unmarked, as an
+// index written before #113 holds them. Use it for raw fixtures only; code that
+// tests NewBuilder uses mustNewBuilder.
+func mustNewLegacyBuilder(t *testing.T, config GINConfig, numRGs int) *GINBuilder {
+	t.Helper()
+	builder, err := newBuilder(config, numRGs, false)
+	if err != nil {
+		t.Fatalf("failed to create legacy builder: %v", err)
+	}
+	return builder
+}
+
 // buildRegexUnicodeLegacyIndex builds the fixture docs from a raw config that
 // holds unmarked (pre-#113) numeric specs and must keep them unmarked.
 func buildRegexUnicodeLegacyIndex(t *testing.T, cfg GINConfig) *GINIndex {
 	t.Helper()
-	return buildRegexUnicodeIndex(t, cfg)
+	return buildRegexUnicodeIndexWith(t, mustNewLegacyBuilder(t, cfg, len(regexUnicodeDocs)))
 }
 
 // regexUnicodeQuery is one baseline row.

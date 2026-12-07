@@ -781,6 +781,95 @@ func reconstructStoredTransformer(spec TransformerSpec) (FieldTransformer, *comp
 	return fn, nil, err
 }
 
+// upgradeLegacyNumberParsers registers a RegexExtractInt spec again with the
+// number_parser marker when a decoded config holds it without the marker or
+// with a value this reader does not know (#113). NewBuilder runs it, so the
+// builder writes values with parseRegexNumber and says so. The new spec keeps
+// pattern, group, source_pattern and frozen_unicode; only number_parser is set.
+// The function and the degradation of each upgraded companion are computed
+// again from the new spec: the number-parser cause goes away, and any other
+// cause (legacy_unfrozen_regex, an unverified frozen pattern) stays.
+//
+// A companion whose degradation is a placeholder (its pattern did not
+// compile, or the compile timed out at Decode) is left as it is: a new compile
+// could succeed and hide the placeholder from checkExecutableTransformers.
+//
+// The config of NewBuilder is a copy by value, and its two maps are shared
+// with the decoded index. The upgrade therefore never writes into them: it
+// replaces the maps of c with deep copies first. When nothing needs an
+// upgrade, c is not touched.
+func (c *GINConfig) upgradeLegacyNumberParsers() error {
+	type target struct {
+		path  string
+		index int
+	}
+	var targets []target
+	for path, registrations := range c.representationTransformers {
+		for i, registered := range registrations {
+			if !registered.Serializable || registered.Transformer.ID != TransformerRegexExtractInt {
+				continue
+			}
+			if registered.degraded != nil && registered.degraded.placeholder {
+				continue
+			}
+			wire, _, err := decodeRegexWireParams(registered.Transformer.Params)
+			if err != nil || wire.NumberParser == regexNumberParserStrict {
+				continue
+			}
+			targets = append(targets, target{path, i})
+		}
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+
+	specs := make(map[string][]RepresentationSpec, len(c.representationSpecs))
+	for path, list := range c.representationSpecs {
+		specs[path] = append([]RepresentationSpec(nil), list...)
+	}
+	registrations := make(map[string][]registeredRepresentation, len(c.representationTransformers))
+	for path, list := range c.representationTransformers {
+		registrations[path] = append([]registeredRepresentation(nil), list...)
+	}
+
+	for _, t := range targets {
+		registered := registrations[t.path][t.index]
+		wire, _, err := decodeRegexWireParams(registered.Transformer.Params)
+		if err != nil {
+			return errors.Wrapf(err, "upgrade number parser of %s alias %q", registered.SourcePath, registered.Alias)
+		}
+		wire.NumberParser = regexNumberParserStrict
+		params, err := json.Marshal(wire)
+		if err != nil {
+			return errors.Wrapf(err, "marshal upgraded params of %s alias %q", registered.SourcePath, registered.Alias)
+		}
+		spec := registered.Transformer
+		spec.Params = params
+		fn, degraded, err := classifyRegexCompanion(spec)
+		if err != nil {
+			return errors.Wrapf(err, "classify upgraded companion %s alias %q", registered.SourcePath, registered.Alias)
+		}
+		registered.Transformer = spec
+		registered.FieldTransformer = fn
+		registered.degraded = degraded
+		registrations[t.path][t.index] = registered
+
+		upgraded := false
+		for i := range specs[t.path] {
+			if specs[t.path][i].Alias == registered.Alias {
+				specs[t.path][i].Transformer = spec
+				upgraded = true
+			}
+		}
+		if !upgraded {
+			return errors.Errorf("upgrade number parser of %s alias %q: no matching spec", registered.SourcePath, registered.Alias)
+		}
+	}
+	c.representationSpecs = specs
+	c.representationTransformers = registrations
+	return nil
+}
+
 // checkExecutableTransformers fails when a registration has no executable
 // transformer: a decoded regex companion whose stored pattern did not compile
 // (#115). The error names the source path, alias and reason. NewBuilder runs

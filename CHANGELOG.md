@@ -65,13 +65,41 @@
   exchange real encoded indexes between go1.26.9 and go1.27.3 in all four
   build and query combinations, and require the two builder artifacts to be
   byte-identical.
-- Known divergence, not fixed here (#113): a registered `RegexExtractInt`
-  companion builds with the reconstructed parser, so the builder, a decoded
-  index and `Normalized` agree. The risk is for callers who prepare `As` values
-  with the exported `gin.RegexExtractInt`, which uses `strconv.ParseFloat`.
-  "1e3" parses only there, and long decimal fractions such as
-  0.123456789012345678 can round differently. `As` can then miss a match.
-  `Normalized` avoids this.
+- Fixed (#113): the exported `gin.RegexExtractInt` and the function that a
+  registered `RegexExtractInt` companion runs (builder, `Decode`, `Normalized`)
+  now use one number parser. It checks a plain decimal grammar and then calls
+  `strconv.ParseFloat`, so the value is correctly rounded and is the same on
+  every CPU. Before, the stored parser accumulated digits in float64: it could
+  round differently from `strconv.ParseFloat` (for example "1.14"), and it gave
+  different values on arm64 and amd64 for captures of about 17 or more
+  significant digits. An index built on one CPU and queried with `Normalized`
+  on the other could prune a matching row group.
+- Behaviour change (#113): `gin.RegexExtractInt` accepts only a plain decimal
+  capture: an optional leading minus sign, ASCII digits, at most one dot, and
+  at least one digit. It now returns `ok=false` for `+5`, `1e3`, `1E3`, `0x10`,
+  `1_000`, `Inf`, `NaN`, spaces, an empty capture and a number that overflows
+  float64. The signature is the same. The stored function already rejected these
+  forms.
+- New reserved regex params key `number_parser` (#113). Every `RegexExtractInt`
+  spec that the builder writes stores `"number_parser":"strict_decimal_v1"`;
+  `RegexExtract` (string) specs never do. Registration rejects the key, and
+  `Decode` rejects a wrong type, an empty or repeated value, another spelling
+  of the key, and the key on a `RegexExtract` spec. A value that a reader does
+  not know does not fail `Decode`: the companion returns all row groups.
+- New degrade reason `legacy_number_parser` (#113). A decoded `RegexExtractInt`
+  companion without the marker holds numbers from the old parser, so it returns
+  all row groups for every predicate on it, and other predicates still prune.
+  Its stored bytes are kept. If the companion is also degraded for one of the
+  four #115 reasons, `DegradedCompanions` lists one entry with that reason, and
+  its detail also names the number parser. Rebuild the index from source data
+  to restore pruning. `NewBuilder` with a decoded config registers the
+  numeric specs again with the marker, so a rebuild from that config writes
+  the new parser; it does not change the decoded index. There is no in-place
+  migration of an encoded index.
+- Rollout order (#113): upgrade every reader before a writer builds new
+  indexes. A reader older than this release ignores the marker and keeps its old
+  parser, so `Normalized` there can compute a value that differs from the one
+  stored by the new parser, and a matching row group can be pruned. The wire format stays v11.
 
 - `RegexExtract` and `RegexExtractInt` companions no longer depend on the Go
   toolchain (#115). A pattern with `\p{..}`, `\P{..}`, `(?i)` with
@@ -83,8 +111,10 @@
   `source_pattern` (your pattern) and `frozen_unicode` (the builder's Unicode
   version). Before, a builder on Go 1.27 and a reader on Go 1.26, or the
   reverse, could extract different values and prune a matching row group.
-  Patterns that the detector does not flag, such as `order-(\d+)`, are stored
-  byte for byte as before. The wire format stays v11. `Normalized` runs the
+  For `RegexExtract` (string) companions, patterns that the detector does not
+  flag, such as `order-(\d+)`, are stored byte for byte as before.
+  `RegexExtractInt` companions also store the reserved `number_parser` key
+  (#113). The wire format stays v11. `Normalized` runs the
   stored pattern. An `As` value that you prepare with `gin.RegexExtract(p, g)(raw)`
   on another Go version can still differ.
 - On upgraded readers, legacy regex companions without frozen metadata stop
@@ -107,8 +137,8 @@
   early representation check counts every registered companion, also one
   that holds no values, so it can reject a config that `Encode` alone would
   accept.
-  Registration rejects the reserved regex params keys `source_pattern` and
-  `frozen_unicode`.
+  Registration rejects the reserved regex params keys `source_pattern`,
+  `frozen_unicode` and `number_parser`.
 - New `make old-reader-check` target (local, not in CI). The pre-#115 reader
   and the v1.6.0 reader decode indexes that this release builds.
 

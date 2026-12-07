@@ -242,7 +242,7 @@ errorResult := idx.Evaluate([]gin.Predicate{
 **Built-in additive helpers:**
 - Date/time: `WithISODateTransformer(path, alias)`, `WithDateTransformer(path, alias)`, `WithCustomDateTransformer(path, alias, layout)`
 - String normalization: `WithToLowerTransformer(path, alias)`, `WithEmailDomainTransformer(path, alias)`, `WithURLHostTransformer(path, alias)`
-- Extracted subfields: `WithRegexExtractTransformer(path, alias, pattern, group)`, `WithRegexExtractIntTransformer(path, alias, pattern, group)`
+- Extracted subfields: `WithRegexExtractTransformer(path, alias, pattern, group)`, `WithRegexExtractIntTransformer(path, alias, pattern, group)`. The `RegexExtractInt` capture must be a plain decimal number (optional leading `-`, digits, at most one `.`, at least one digit); `1e3`, `+5`, `0x10`, `1_000`, `Inf` and `NaN` give no value. The exported `gin.RegexExtractInt` and the stored function use the same parser.
 - Numeric companions: `WithIPv4Transformer(path, alias)`, `WithSemVerTransformer(path, alias)`, `WithDurationTransformer(path, alias)`, `WithNumericBucketTransformer(path, alias, size)`, `WithBoolNormalizeTransformer(path, alias)`
 
 **Case-insensitive companions and Go toolchains:**
@@ -258,7 +258,7 @@ errorResult := idx.Evaluate([]gin.Predicate{
 
 Go's `regexp` resolves `\p{..}`, `\P{..}` and `(?i)` with the Unicode tables of the Go version that compiles the pattern. Go 1.26 uses Unicode 15.0.0 and Go 1.27 uses Unicode 17.0.0. For example, `(\p{Lu}+)` extracts `"ABC"` from `"ABC\uA7DC"` on Go 1.26 and `"ABC\uA7DC"` on Go 1.27.
 
-- `WithRegexExtractTransformer`, `WithRegexExtractIntTransformer` and `WithRegisteredTransformer` freeze such a pattern when you register it. Freezing also covers char classes with non-ASCII ranges that the detector classifies conservatively, for example `[é-ü]`. The builder expands the Unicode classes and case folds into explicit ranges with its own tables. The index stores the frozen pattern, the original pattern (`source_pattern`) and the builder's Unicode version (`frozen_unicode`). Patterns that the detector does not flag, such as `order-(\d+)`, are stored byte for byte as before.
+- `WithRegexExtractTransformer`, `WithRegexExtractIntTransformer` and `WithRegisteredTransformer` freeze such a pattern when you register it. Freezing also covers char classes with non-ASCII ranges that the detector classifies conservatively, for example `[é-ü]`. The builder expands the Unicode classes and case folds into explicit ranges with its own tables. The index stores the frozen pattern, the original pattern (`source_pattern`) and the builder's Unicode version (`frozen_unicode`). For `RegexExtract` (string) companions, patterns that the detector does not flag, such as `order-(\d+)`, are stored byte for byte as before. `RegexExtractInt` companions also store the reserved `number_parser` key.
 - `Normalized` runs the frozen pattern that the index stores. Every reader extracts the same value as the builder.
 - `As` sends your value unchanged. If you prepare it yourself with the original regex (`gin.RegexExtract(p, g)(raw)`) on a different Go version, the value can still differ from the index. Use `Normalized` instead.
 - Old readers (v1.6.0 and later) can read new indexes. A v1.6.0 reader on Go 1.26 can also read a `\p{Garay}` index that Go 1.27 built. But `As` values that an old reader prepares can still differ.
@@ -266,7 +266,7 @@ Go's `regexp` resolves `\p{..}`, `\P{..}` and `(?i)` with the Unicode tables of 
 - A stored regex that does not compile on the reader (for example `\p{Garay}` on Go 1.26) or times out no longer fails `Decode`. Only that companion returns all row groups. To restore pruning for `regex_compile_failed`, rebuild with a Go version that knows the Unicode class in the pattern. A compile timeout (`regex_compile_timeout`) can be transient: a later `Decode` can restore pruning.
 - `NewBuilder` rejects a decoded config with a companion whose stored regex did not compile or timed out. Register the transformer again to build.
 - A degraded companion affects only predicates on it. Other predicates in the same `Evaluate` call still prune.
-- Inspect degraded companions with `idx.DegradedCompanions()` or `gin-index info`. Each entry has the source path, the alias, a reason code (`legacy_unfrozen_regex`, `regex_compile_failed`, `regex_compile_timeout`, `unverified_frozen_regex`) and a detail.
+- Inspect degraded companions with `idx.DegradedCompanions()` or `gin-index info`. Each entry has the source path, the alias, a reason code (`legacy_unfrozen_regex`, `regex_compile_failed`, `regex_compile_timeout`, `unverified_frozen_regex`, `legacy_number_parser`) and a detail. `legacy_number_parser` means a `RegexExtractInt` companion that an older version built; rebuild the index to restore pruning.
 
 **Custom companions:**
 ```go
