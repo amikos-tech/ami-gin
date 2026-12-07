@@ -555,6 +555,32 @@ func TestReconstructedRegexExtractIntRejectsMissingDigits(t *testing.T) {
 	}
 }
 
+// TestReconstructedRegexExtractIntGrammar runs the grammar reject table of the
+// exported function through the closure that ReconstructTransformer returns,
+// with and without the number_parser marker in the params.
+func TestReconstructedRegexExtractIntGrammar(t *testing.T) {
+	for _, params := range []string{
+		`{"pattern":"x: (\\S+)","group":1}`,
+		`{"pattern":"x: (\\S+)","group":1,"number_parser":"strict_decimal_v1"}`,
+	} {
+		fn, err := ReconstructTransformer(TransformerRegexExtractInt, json.RawMessage(params))
+		if err != nil {
+			t.Fatalf("ReconstructTransformer(%s) error = %v", params, err)
+		}
+		for _, in := range []string{"x: 1e3", "x: 1E3", "x: +5", "x: Inf", "x: NaN", "x: 0x10", "x: 1_000", "x: -", "x: .", "x: 1.2.3"} {
+			if got, ok := fn(in); ok {
+				t.Errorf("reconstructed(%q) = %v, want ok = false", in, got)
+			}
+		}
+		for in, want := range map[string]float64{"x: 5": 5, "x: -5.5": -5.5, "x: .5": 0.5, "x: 1.14": 1.14} {
+			got, ok := fn(in)
+			if !ok || got.(float64) != want {
+				t.Errorf("reconstructed(%q) = %v, %v, want %v, true", in, got, ok, want)
+			}
+		}
+	}
+}
+
 func TestMissingCustomDateLayout(t *testing.T) {
 	_, err := ReconstructTransformer(TransformerCustomDateToEpochMs, json.RawMessage(`{}`))
 	if err == nil {

@@ -145,6 +145,15 @@ func RegexExtract(pattern string, group int) FieldTransformer {
 
 // RegexExtractInt extracts a substring via regex and converts it to float64.
 //
+// The capture must be a plain decimal number: an optional leading minus sign,
+// ASCII digits, at most one dot, and at least one digit. "+5", "1e3", "0x10",
+// "1_000", "Inf", "NaN", spaces and an empty capture are rejected (ok=false),
+// and so is a number that overflows float64. This narrows what the function
+// accepted before (a behaviour change; the signature is the same). The result
+// is correctly rounded and equals strconv.ParseFloat on every architecture. The
+// function reconstructed from a stored index uses the same parser, so the two
+// give the same value for the same capture.
+//
 // This function compiles the pattern with the Unicode tables of the caller's
 // Go toolchain. A value prepared with it and sent with As can differ from the
 // index values on another Go version. Normalized uses the index's stored
@@ -160,12 +169,51 @@ func RegexExtractInt(pattern string, group int) FieldTransformer {
 		if len(matches) <= group {
 			return nil, false
 		}
-		n, err := strconv.ParseFloat(matches[group], 64)
-		if err != nil {
+		n, ok := parseRegexNumber(matches[group])
+		if !ok {
 			return nil, false
 		}
 		return n, true
 	}
+}
+
+// parseRegexNumber converts the capture of a RegexExtractInt companion to a
+// float64. It is the only number parser of that transformer: the exported
+// RegexExtractInt and the function that the builder, Decode and Normalized use
+// both call it, so the same capture gives the same value everywhere.
+//
+// The accepted grammar is an optional leading '-', ASCII digits '0'-'9', at
+// most one '.', and at least one digit. Everything else returns ok=false: "+5",
+// "1e3", "1E3", "0x10", "1_000", "Inf", "NaN", spaces, non-ASCII digits and the
+// empty string. A grammar match goes to strconv.ParseFloat, so the result is
+// correctly rounded and bit-identical to it on every architecture; this code
+// does no arithmetic on the digits. Any strconv error (a range error from
+// overflow included) and any non-finite result return ok=false.
+func parseRegexNumber(s string) (float64, bool) {
+	i := 0
+	if i < len(s) && s[i] == '-' {
+		i++
+	}
+	digits := 0
+	seenDot := false
+	for ; i < len(s); i++ {
+		switch c := s[i]; {
+		case c >= '0' && c <= '9':
+			digits++
+		case c == '.' && !seenDot:
+			seenDot = true
+		default:
+			return 0, false
+		}
+	}
+	if digits == 0 {
+		return 0, false
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
+		return 0, false
+	}
+	return f, true
 }
 
 // DurationToMs parses Go duration strings (e.g., "1h30m", "500ms") to milliseconds.
