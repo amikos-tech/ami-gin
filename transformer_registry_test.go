@@ -2,6 +2,7 @@ package gin
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -567,7 +568,8 @@ func TestReconstructedRegexExtractIntGrammar(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ReconstructTransformer(%s) error = %v", params, err)
 		}
-		for _, in := range []string{"x: 1e3", "x: 1E3", "x: +5", "x: Inf", "x: NaN", "x: 0x10", "x: 1_000", "x: -", "x: .", "x: 1.2.3"} {
+		// The 400-digit capture overflows float64.
+		for _, in := range []string{"x: 1e3", "x: 1E3", "x: +5", "x: Inf", "x: NaN", "x: 0x10", "x: 1_000", "x: -", "x: .", "x: 1.2.3", "x: " + strings.Repeat("9", 400)} {
 			if got, ok := fn(in); ok {
 				t.Errorf("reconstructed(%q) = %v, want ok = false", in, got)
 			}
