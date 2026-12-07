@@ -267,3 +267,32 @@ func TestRegexExtractIntParity(t *testing.T) {
 		})
 	})
 }
+
+// TestRegexExtractIntAsLiteralKeepsRowGroup (#113): a RegexExtractInt
+// companion over the capture "1.14" stores the strconv value, so EQ with the
+// Go literal As("num", 1.14) keeps the row group that holds the document, in
+// memory and after Encode/Decode. The control As("num", 1.15) prunes it.
+func TestRegexExtractIntAsLiteralKeepsRowGroup(t *testing.T) {
+	raws := []string{"1.14", "2.5"}
+	built := regexNumberParityIndex(t, `id-([0-9.]+)`, raws)
+
+	encoded, err := Encode(built)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	decoded, err := Decode(encoded)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	if degraded := decoded.DegradedCompanions(); len(degraded) != 0 {
+		t.Fatalf("decoded DegradedCompanions() = %+v, want none", degraded)
+	}
+
+	for name, idx := range map[string]*GINIndex{"built": built, "decoded": decoded} {
+		t.Run(name, func(t *testing.T) {
+			requireRows(t, idx, EQ("$.v", As("num", 1.14)), []int{0})
+			// Control: a value that no document holds prunes row group 0.
+			requireRows(t, idx, EQ("$.v", As("num", 1.15)), []int{})
+		})
+	}
+}
