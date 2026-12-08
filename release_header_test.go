@@ -715,7 +715,10 @@ func TestReleaseHeaderExactLegacyRenders(t *testing.T) {
 
 // validateV170Rules checks that each upgrade rule keeps all of its conditions on one line,
 // so a wrong rule cannot pass because its words appear elsewhere. The conditions come from
-// the CHANGELOG bullets of #102, #111, #113 and #115 and from the rebuild advisory of #112.
+// the CHANGELOG "Unreleased" bullets of #102 (reader-version boundary, rebuild advisory,
+// lowering query-value warning), #113 (rollout order, RegexExtractInt, legacy number
+// parser) and #115 (regex query-value warning). The rebuild advisory cites #112 only as
+// the tracking issue for migration tooling.
 func validateV170Rules(rendered string) error {
 	rules := []struct {
 		name       string
