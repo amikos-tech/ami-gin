@@ -18,6 +18,8 @@ const releaseHeaderKeyLine = "  header: |"
 
 const releaseHeaderV170Condition = "eq .Tag \"v1.7.0\""
 
+const releaseHeaderElse = "else"
+
 var (
 	releaseHeaderTerminatorPattern = regexp.MustCompile(`^ {0,2}[A-Za-z0-9_.-]+:(\s|$)`)
 	releaseHeaderActionPattern     = regexp.MustCompile(`\{\{-?\s*(if|else if|else|end)\b([^}]*?)\s*-?\}\}`)
@@ -144,13 +146,16 @@ func splitReleaseHeaderBranches(header string) ([]releaseHeaderBranch, error) {
 			}
 			current = releaseHeaderBranch{condition: condition}
 			open = true
-		case "else if", "else":
+		case "else if", releaseHeaderElse:
 			if !open || sawElse {
 				return nil, errors.Errorf("unexpected %q", keyword)
 			}
+			if keyword == releaseHeaderElse && condition != "" {
+				return nil, errors.Errorf("else with a condition %q is not supported", condition)
+			}
 			current.body = header[bodyFrom:m[0]]
 			branches = append(branches, current)
-			if keyword == "else" {
+			if keyword == releaseHeaderElse {
 				sawElse = true
 				current = releaseHeaderBranch{}
 			} else {
@@ -412,6 +417,16 @@ func TestSplitReleaseHeaderBranches(t *testing.T) {
 			name:    "else if after else",
 			input:   "{{ if .X }}x{{ else }}y{{ else if .Z }}z{{ end }}",
 			wantErr: "unexpected",
+		},
+		{
+			name:    "else with a double space before if",
+			input:   "{{ if .X }}x{{ else  if .Z }}z{{ end }}",
+			wantErr: "else with a condition",
+		},
+		{
+			name:    "else with an unknown keyword",
+			input:   "{{ if .X }}x{{ else with .Z }}z{{ end }}",
+			wantErr: "else with a condition",
 		},
 		{
 			name:    "else without if",
