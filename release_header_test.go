@@ -717,6 +717,8 @@ func validateV170Rules(rendered string) error {
 			match: func(line string) bool { return strings.HasPrefix(line, "- Reader-version boundary:") },
 			conditions: []string{
 				"v1.6.0 readers",
+				"`trigram_unicode_version`",
+				"`ToLower`, `EmailDomain` and `URLHost`",
 				"still prune",
 				"Upgrade all readers to this release before any writer records a new token",
 			},
@@ -759,6 +761,8 @@ func TestReleaseHeaderV170RulesRejectWrongAdvice(t *testing.T) {
 		{"returns all row groups (degrade", "keeps pruning (degrade"},
 		{"until you rebuild the index from source data", "until you upgrade"},
 		{"still prune the", "no longer prune the"},
+		{"`trigram_unicode_version`", "`trigram_version`"},
+		{"`ToLower`, `EmailDomain` and `URLHost`", "`ToLower` and `URLHost`"},
 		{"The stored function of a `RegexExtractInt` companion", "The exported `gin.RegexExtractInt`"},
 	}
 	for _, mutation := range mutations {
