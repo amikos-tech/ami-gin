@@ -791,6 +791,7 @@ func validateV170Rules(rendered string) error {
 			match: func(line string) bool { return strings.Contains(line, "accepts only a plain decimal capture") },
 			conditions: []string{
 				"The exported `gin.RegexExtractInt`",
+				"an optional leading minus sign, ASCII digits, at most one dot, and at least one digit",
 				"`+5`, `1e3`, `0x1p4`, `1_000`, `Inf` and `NaN` now return `ok=false`",
 			},
 		},
@@ -893,6 +894,7 @@ func TestReleaseHeaderV170RulesRejectWrongAdvice(t *testing.T) {
 		{"can prune a matching row group", "is safe"},
 		{"can prune a matching row group", "cannot prune a matching row group"},
 		{"upgrade every reader before a writer", "upgrade a writer before every reader"},
+		{"at most one dot", "any number of dots"},
 		{"in hard mode (the default) `AddDocument` fails, and in soft mode only that companion value is skipped", "in soft mode (the default) `AddDocument` fails, and in hard mode only that companion value is skipped"},
 	}
 	for _, mutation := range mutations {
