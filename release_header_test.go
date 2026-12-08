@@ -695,6 +695,24 @@ func validateV170Rules(rendered string) error {
 			},
 		},
 		{
+			name:  "stored function bullet",
+			match: func(line string) bool { return strings.Contains(line, "now uses the same parser") },
+			conditions: []string{
+				"The stored function of a `RegexExtractInt` companion",
+				"correctly rounded",
+				"overflows float64 now returns `ok=false`",
+				"`FailureMode`",
+			},
+		},
+		{
+			name:  "exported function bullet",
+			match: func(line string) bool { return strings.Contains(line, "accepts only a plain decimal capture") },
+			conditions: []string{
+				"The exported `gin.RegexExtractInt`",
+				"`+5`, `1e3`, `0x1p4`, `1_000`, `Inf` and `NaN` now return `ok=false`",
+			},
+		},
+		{
 			name:  "reader-version boundary",
 			match: func(line string) bool { return strings.HasPrefix(line, "- Reader-version boundary:") },
 			conditions: []string{
@@ -741,6 +759,7 @@ func TestReleaseHeaderV170RulesRejectWrongAdvice(t *testing.T) {
 		{"returns all row groups (degrade", "keeps pruning (degrade"},
 		{"until you rebuild the index from source data", "until you upgrade"},
 		{"still prune the", "no longer prune the"},
+		{"The stored function of a `RegexExtractInt` companion", "The exported `gin.RegexExtractInt`"},
 	}
 	for _, mutation := range mutations {
 		t.Run(mutation.old, func(t *testing.T) {
