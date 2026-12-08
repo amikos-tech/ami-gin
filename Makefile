@@ -307,7 +307,8 @@ lint: check-validator-markers check-notice-version check-simd-docs
 	$(GOLANGCI_LINT_CMD) run
 	$(MAKE) lint-simd
 
-# A tagged run is not a superset of the untagged run, so lint runs both.
+# Findings differ per tag set (for example, unused flags code that only simdjson
+# files use in the untagged run), so lint runs both.
 .PHONY: lint-simd
 lint-simd:
 	$(GOLANGCI_LINT_CMD) run --build-tags simdjson
