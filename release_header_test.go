@@ -677,12 +677,15 @@ func TestReleaseHeaderRendersPerTag(t *testing.T) {
 			"does not fix a value that the caller prepared",
 		})
 		requireContainsNone(t, rendered, []string{"exported `gin.RegexExtractInt` now rejects"})
-		for _, line := range strings.Split(rendered, "\n") {
-			for _, sentence := range strings.Split(line, ". ") {
-				if strings.Contains(sentence, "exported") && strings.Contains(sentence, "overflow") {
-					t.Errorf("a sentence pairs exported with overflow: %q", sentence)
-				}
-			}
+		if sentence := exportedOverflowSentence(rendered); sentence != "" {
+			t.Errorf("a sentence pairs exported with overflow: %q", sentence)
+		}
+		mutated := strings.Replace(rendered, "The exported `gin.RegexExtractInt` accepts", "The exported `gin.RegexExtractInt` now rejects Overflow and accepts", 1)
+		if mutated == rendered {
+			t.Fatal("exported-function mutation target is not in the render")
+		}
+		if exportedOverflowSentence(mutated) == "" {
+			t.Error("exportedOverflowSentence accepted a sentence that pairs exported with Overflow")
 		}
 
 		// SIMD sentence and CHANGELOG pointer under the rendered tag.
@@ -693,6 +696,20 @@ func TestReleaseHeaderRendersPerTag(t *testing.T) {
 
 		requireContainsNone(t, rendered, []string{"[D3", "In the file", "BEGIN FILE TEXT", "END FILE TEXT"})
 	})
+}
+
+// exportedOverflowSentence returns the first sentence that pairs "exported" with
+// "overflow", in any letter case, or "" if there is none.
+func exportedOverflowSentence(rendered string) string {
+	for _, line := range strings.Split(rendered, "\n") {
+		for _, sentence := range strings.Split(line, ". ") {
+			lower := strings.ToLower(sentence)
+			if strings.Contains(lower, "exported") && strings.Contains(lower, "overflow") {
+				return sentence
+			}
+		}
+	}
+	return ""
 }
 
 func TestReleaseHeaderExactLegacyRenders(t *testing.T) {
