@@ -554,8 +554,8 @@ var (
 
 const (
 	// Verbatim text of the #115 and #111 comments of issue #117, with a bullet marker.
-	releaseD3RegexCompanions = "- On upgraded readers, legacy regex companions without frozen metadata stop pruning when their patterns are classified as potentially Unicode-sensitive. This includes Unicode classes, some non-ASCII case-insensitive patterns, and conservatively classified explicit ranges. Other companions retain pruning. Rebuild affected indexes from source data to restore pruning."
-	releaseD3TrigramMinLen   = "- `GINConfig.TrigramMinLength` above 3 no longer loses matches: new builds clamp it to 3. Indexes built earlier with a value above 3 can hide matches, so upgraded readers return every row group for `Contains` and `Regex` on those indexes until they are rebuilt. `Encode` returns an error for such an index if its config is nil or stores a `TrigramMinLength` at or below that trigram index's N. Upgrade readers or rebuild the affected indexes: older readers still lose matches on them."
+	releaseIssue115RegexCompanions = "- On upgraded readers, legacy regex companions without frozen metadata stop pruning when their patterns are classified as potentially Unicode-sensitive. This includes Unicode classes, some non-ASCII case-insensitive patterns, and conservatively classified explicit ranges. Other companions retain pruning. Rebuild affected indexes from source data to restore pruning."
+	releaseIssue111TrigramMinLen   = "- `GINConfig.TrigramMinLength` above 3 no longer loses matches: new builds clamp it to 3. Indexes built earlier with a value above 3 can hide matches, so upgraded readers return every row group for `Contains` and `Regex` on those indexes until they are rebuilt. `Encode` returns an error for such an index if its config is nil or stores a `TrigramMinLength` at or below that trigram index's N. Upgrade readers or rebuild the affected indexes: older readers still lose matches on them."
 )
 
 func renderReleaseHeader(t *testing.T, tag string) string {
@@ -660,7 +660,7 @@ func TestReleaseHeaderRendersPerTag(t *testing.T) {
 		})
 
 		// The #115 and #111 paragraphs, word for word.
-		requireContainsAll(t, rendered, []string{releaseD3RegexCompanions, releaseD3TrigramMinLen})
+		requireContainsAll(t, rendered, []string{releaseIssue115RegexCompanions, releaseIssue111TrigramMinLen})
 
 		// The #113 rules and the two query-value warnings.
 		requireContainsAll(t, rendered, []string{
