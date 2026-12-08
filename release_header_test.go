@@ -1,6 +1,7 @@
 package gin
 
 import (
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -13,6 +14,8 @@ import (
 const releaseHeaderIndent = 4
 
 const releaseHeaderKeyLine = "  header: |"
+
+const releaseHeaderV170Condition = "eq .Tag \"v1.7.0\""
 
 var (
 	releaseHeaderTerminatorPattern = regexp.MustCompile(`^ {0,2}[A-Za-z0-9_.-]+:(\s|$)`)
@@ -157,6 +160,16 @@ func splitReleaseHeaderBranches(header string) ([]releaseHeaderBranch, error) {
 		return nil, errors.New("if without end")
 	}
 	return branches, nil
+}
+
+// findReleaseHeaderBranch returns the branch with the given condition ("" is the else branch).
+func findReleaseHeaderBranch(branches []releaseHeaderBranch, condition string) (releaseHeaderBranch, bool) {
+	for _, branch := range branches {
+		if branch.condition == condition {
+			return branch, true
+		}
+	}
+	return releaseHeaderBranch{}, false
 }
 
 func releaseHeaderYAML(block string) string {
@@ -389,5 +402,24 @@ func TestSplitReleaseHeaderBranches(t *testing.T) {
 				t.Fatalf("branches = %#v, want %#v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestReleaseHeaderBranchOrder(t *testing.T) {
+	header, err := extractReleaseHeader(string(readTestFile(t, filepath.Join(repositoryRoot(t), ".goreleaser.yml"))))
+	if err != nil {
+		t.Fatalf("extractReleaseHeader: %v", err)
+	}
+	branches, err := splitReleaseHeaderBranches(header)
+	if err != nil {
+		t.Fatalf("splitReleaseHeaderBranches: %v", err)
+	}
+	got := make([]string, 0, len(branches))
+	for _, branch := range branches {
+		got = append(got, branch.condition)
+	}
+	want := []string{`eq .Tag "v0.1.0"`, `eq .Tag "v0.2.0"`, releaseHeaderV170Condition, ""}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("branch conditions = %q, want %q", got, want)
 	}
 }

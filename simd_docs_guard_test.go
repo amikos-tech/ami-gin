@@ -130,6 +130,20 @@ func TestSIMDDocumentationContract(t *testing.T) {
 			diagnostic: "release header guide link",
 		},
 		{
+			name: "release guide link in generic branch",
+			mutate: func(in *simdDocumentationInputs) {
+				in.release = replaceLast(in.release, "/docs/simd-deployment.md", "/docs/simd-moved.md")
+			},
+			diagnostic: "release header guide link",
+		},
+		{
+			name: "release opt-in wording in generic branch",
+			mutate: func(in *simdDocumentationInputs) {
+				in.release = replaceLast(in.release, "opt-in build tag", "build tag")
+			},
+			diagnostic: "release header opt-in native wording",
+		},
+		{
 			name: "example body",
 			mutate: func(in *simdDocumentationInputs) {
 				in.guide = strings.Replace(in.guide, "const numRGs = 1", "const numRGs = 2", 1)
@@ -177,6 +191,16 @@ func TestSIMDDocumentationContract(t *testing.T) {
 			t.Fatalf("effectiveSIMDModule error = %v, want unversioned replacement diagnostic", err)
 		}
 	})
+}
+
+// replaceLast replaces the last occurrence of old, so a mutation can break the
+// second copy of a text that appears in two header branches.
+func replaceLast(s, old, replacement string) string {
+	i := strings.LastIndex(s, old)
+	if i < 0 {
+		return s
+	}
+	return s[:i] + replacement + s[i+len(old):]
 }
 
 func requireSIMDDocumentationFailure(t *testing.T, inputs simdDocumentationInputs, diagnostic string) {
@@ -317,12 +341,29 @@ func validateSIMDDocumentationInputs(inputs simdDocumentationInputs) error {
 	}
 
 	releaseLink := "https://github.com/amikos-tech/ami-gin/blob/{{ .Tag }}/" + simdDeploymentGuidePath
-	if !strings.Contains(inputs.release, releaseLink) {
-		return errors.Errorf("release header guide link must be %s", releaseLink)
+	header, err := extractReleaseHeader(inputs.release)
+	if err != nil {
+		return errors.Wrap(err, "release header")
 	}
-	for _, phrase := range []string{"optional SIMD parser", "opt-in build tag", "native dependency"} {
-		if !strings.Contains(inputs.release, phrase) {
-			return errors.Errorf("release header opt-in native wording is missing %q", phrase)
+	branches, err := splitReleaseHeaderBranches(header)
+	if err != nil {
+		return errors.Wrap(err, "release header")
+	}
+	for _, want := range []struct{ name, condition string }{
+		{"v1.7.0", releaseHeaderV170Condition},
+		{"generic", ""},
+	} {
+		branch, ok := findReleaseHeaderBranch(branches, want.condition)
+		if !ok {
+			return errors.Errorf("release header branch %s is missing", want.name)
+		}
+		if !strings.Contains(branch.body, releaseLink) {
+			return errors.Errorf("release header guide link in the %s branch must be %s", want.name, releaseLink)
+		}
+		for _, phrase := range []string{"optional SIMD parser", "opt-in build tag", "native dependency"} {
+			if !strings.Contains(branch.body, phrase) {
+				return errors.Errorf("release header opt-in native wording is missing %q in the %s branch", phrase, want.name)
+			}
 		}
 	}
 
