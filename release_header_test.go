@@ -465,6 +465,44 @@ func TestReleaseHeaderBranchOrder(t *testing.T) {
 	}
 }
 
+// validateV170RawTagLinks checks that the raw v1.7.0 branch builds its links from the
+// rendered tag, so a re-tag keeps working links.
+func validateV170RawTagLinks(body string) error {
+	for _, path := range []string{"CHANGELOG.md", "docs/simd-deployment.md"} {
+		if !strings.Contains(body, "blob/{{ .Tag }}/"+path) {
+			return errors.Errorf("the v1.7.0 branch must link blob/{{ .Tag }}/%s", path)
+		}
+	}
+	if strings.Contains(body, "blob/"+releaseTagV170+"/") {
+		return errors.New("the v1.7.0 branch hard-codes its tag in a link")
+	}
+	return nil
+}
+
+func TestReleaseHeaderV170RawBranchUsesTagTemplate(t *testing.T) {
+	header, err := extractReleaseHeader(string(readTestFile(t, filepath.Join(repositoryRoot(t), ".goreleaser.yml"))))
+	if err != nil {
+		t.Fatalf("extractReleaseHeader: %v", err)
+	}
+	branches, err := splitReleaseHeaderBranches(header)
+	if err != nil {
+		t.Fatalf("splitReleaseHeaderBranches: %v", err)
+	}
+	branch, ok := findReleaseHeaderBranch(branches, releaseHeaderV170Condition)
+	if !ok {
+		t.Fatal("v1.7.0 branch is missing")
+	}
+	if err := validateV170RawTagLinks(branch.body); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"CHANGELOG.md", "docs/simd-deployment.md"} {
+		hardCoded := strings.Replace(branch.body, "blob/{{ .Tag }}/"+path, "blob/"+releaseTagV170+"/"+path, 1)
+		if err := validateV170RawTagLinks(hardCoded); err == nil {
+			t.Errorf("validateV170RawTagLinks accepted a hard-coded tag for %s", path)
+		}
+	}
+}
+
 const (
 	releaseTagV010 = "v0.1.0"
 	releaseTagV020 = "v0.2.0"
