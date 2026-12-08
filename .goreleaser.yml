@@ -42,7 +42,7 @@ release:
     Behaviour changes in `RegexExtractInt`:
 
     - The exported `gin.RegexExtractInt` accepts only a plain decimal capture: an optional leading minus sign, ASCII digits, at most one dot, and at least one digit. `+5`, `1e3`, `0x1p4`, `1_000`, `Inf` and `NaN` now return `ok=false`.
-    - The stored function of a `RegexExtractInt` companion now uses the same parser, so it is correctly rounded and the same on every CPU. A capture that overflows float64 now returns `ok=false`, so the companion's transformer `FailureMode` applies: in hard mode (the default) `AddDocument` fails, and in soft mode only that companion value is skipped. A long fraction now gets its correctly rounded value.
+    - The stored function of a `RegexExtractInt` companion now uses the same parser, so it is correctly rounded and the same on every CPU. A capture that overflows float64 now returns `ok=false`. Overflow used to be rejected under `NumericFailureMode`; it now falls under the companion's transformer `FailureMode`: in hard mode (the default) `AddDocument` fails, and in soft mode only that companion value is skipped. A long fraction now gets its correctly rounded value.
 
     Query values that you prepare yourself:
 

@@ -752,7 +752,8 @@ func validateV170Rules(rendered string) error {
 				"The stored function of a `RegexExtractInt` companion",
 				"correctly rounded",
 				"overflows float64 now returns `ok=false`",
-				"`FailureMode`",
+				"used to be rejected under `NumericFailureMode`",
+				"now falls under the companion's transformer `FailureMode`",
 			},
 		},
 		{
@@ -832,6 +833,8 @@ func TestReleaseHeaderV170RulesRejectWrongAdvice(t *testing.T) {
 		{"returns all row groups (degrade", "keeps pruning (degrade"},
 		{"until you rebuild the index from source data", "until you upgrade"},
 		{"still prune the", "no longer prune the"},
+		{"used to be rejected under `NumericFailureMode`", "is rejected as before"},
+		{"it now falls under the companion's transformer `FailureMode`", "it is still rejected"},
 		{"`gin-index build` or `BuildFromParquet`", "the build tool"},
 		{"without the new `number_parser` marker ", ""},
 		{"Predicates on the raw source path and on other companions still prune.", "Predicates on the raw source path and on other companions do not prune."},
