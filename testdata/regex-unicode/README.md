@@ -9,9 +9,9 @@ across Go toolchains with different Unicode tables. Go 1.26 knows Unicode
 | File | Written by | Toolchain | Content |
 |------|------------|-----------|---------|
 | `detector-corpus.golden` | current code | go1.26.9 and go1.27.3 | Frozen text of 3,000 generated patterns, one column per Unicode version |
-| `legacy-regex-go1.26.9.gin` | pre-#115 builder (29a3e0c) | go1.26.9 | Shared fixture docs: `upper`, `n2` (unfrozen, Unicode-sensitive) and `num` (safe) |
+| `legacy-regex-go1.26.9.gin` | pre-#115 builder (29a3e0c) | go1.26.9 | Shared fixture docs: `upper`, `n2` (unfrozen, Unicode-sensitive) and `num` (safe for #115; it has no `number_parser` marker, so since #113 it degrades with `legacy_number_parser`) |
 | `legacy-regex-go1.27.3.gin` | pre-#115 builder (29a3e0c) | go1.27.3 | Same as above |
-| `legacy-safe-go1.26.9.gin` | pre-#115 builder (29a3e0c) | go1.26.9 | Shared fixture with only the safe `num` companion |
+| `legacy-safe-go1.26.9.gin` | pre-#115 builder (29a3e0c) | go1.26.9 | Shared fixture with only the safe `num` companion (no `number_parser` marker, so degraded since #113) |
 | `legacy-garay-go1.27.3.gin` | pre-#115 builder (29a3e0c) | go1.27.3 | Unfrozen `(\p{Garay}+)` companion. Go 1.26 cannot compile it |
 | `frozen-garay-go1.27.3.gin` | current builder | go1.27.3 | Same Garay docs, frozen pattern |
 

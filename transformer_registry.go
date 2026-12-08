@@ -185,72 +185,12 @@ func regexExtractFunc(re *regexp.Regexp, group int, numeric bool) FieldTransform
 		if !numeric {
 			return matches[group], true
 		}
-		n, err := parseFloat(matches[group])
-		if err != nil {
+		n, ok := parseRegexNumber(matches[group])
+		if !ok {
 			return nil, false
 		}
 		return n, true
 	}
-}
-
-// parseFloat accepts plain decimal numbers only: an optional leading '-',
-// digits, and at most one '.'. Scientific notation ("1.5e3"), hex, and
-// Inf/NaN literals are rejected. Used by the RegexExtractInt closure
-// reconstructed from a serialized index; captures that do not match this
-// shape cause the document to be skipped (the closure returns ok=false).
-func parseFloat(s string) (float64, error) {
-	var n float64
-	_, err := parseFloatInto(s, &n)
-	return n, err
-}
-
-func parseFloatInto(s string, n *float64) (bool, error) {
-	f, err := parseFloatSimple(s)
-	if err != nil {
-		return false, err
-	}
-	*n = f
-	return true, nil
-}
-
-func parseFloatSimple(s string) (float64, error) {
-	var negative bool
-	if len(s) > 0 && s[0] == '-' {
-		negative = true
-		s = s[1:]
-	}
-	var intPart, fracPart float64
-	var fracDiv float64 = 1
-	digits := 0
-	seenDot := false
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == '.' {
-			if seenDot {
-				return 0, errors.New("invalid number")
-			}
-			seenDot = true
-			continue
-		}
-		if c < '0' || c > '9' {
-			return 0, errors.New("invalid number")
-		}
-		digits++
-		if seenDot {
-			fracPart = fracPart*10 + float64(c-'0')
-			fracDiv *= 10
-		} else {
-			intPart = intPart*10 + float64(c-'0')
-		}
-	}
-	if digits == 0 {
-		return 0, errors.New("invalid number")
-	}
-	result := intPart + fracPart/fracDiv
-	if negative {
-		result = -result
-	}
-	return result, nil
 }
 
 func NewTransformerSpec(path string, id TransformerID, params json.RawMessage) TransformerSpec {

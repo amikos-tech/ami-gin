@@ -92,7 +92,12 @@ func regexUnicodeRegisteredConfig(t *testing.T) GINConfig {
 // must be accepted (soft failure mode, R2).
 func buildRegexUnicodeIndex(t *testing.T, cfg GINConfig) *GINIndex {
 	t.Helper()
-	builder := mustNewBuilder(t, cfg, len(regexUnicodeDocs))
+	return buildRegexUnicodeIndexWith(t, mustNewBuilder(t, cfg, len(regexUnicodeDocs)))
+}
+
+// buildRegexUnicodeIndexWith adds the fixture docs to builder and finalizes.
+func buildRegexUnicodeIndexWith(t *testing.T, builder *GINBuilder) *GINIndex {
+	t.Helper()
 	for rg, doc := range regexUnicodeDocs {
 		if err := builder.AddDocument(DocID(rg), []byte(doc)); err != nil {
 			t.Fatalf("AddDocument(%d): %v", rg, err)
@@ -103,6 +108,26 @@ func buildRegexUnicodeIndex(t *testing.T, cfg GINConfig) *GINIndex {
 		t.Fatalf("NumDocs = %d, want 4", idx.Header.NumDocs)
 	}
 	return idx
+}
+
+// mustNewLegacyBuilder is mustNewBuilder without the number-parser upgrade
+// (#113): unmarked RegexExtractInt specs of a raw fixture stay unmarked, as an
+// index written before #113 holds them. Use it for raw fixtures only; code that
+// tests NewBuilder uses mustNewBuilder.
+func mustNewLegacyBuilder(t *testing.T, config GINConfig, numRGs int) *GINBuilder {
+	t.Helper()
+	builder, err := newBuilder(config, numRGs, false)
+	if err != nil {
+		t.Fatalf("failed to create legacy builder: %v", err)
+	}
+	return builder
+}
+
+// buildRegexUnicodeLegacyIndex builds the fixture docs from a raw config that
+// holds unmarked (pre-#113) numeric specs and must keep them unmarked.
+func buildRegexUnicodeLegacyIndex(t *testing.T, cfg GINConfig) *GINIndex {
+	t.Helper()
+	return buildRegexUnicodeIndexWith(t, mustNewLegacyBuilder(t, cfg, len(regexUnicodeDocs)))
 }
 
 // regexUnicodeQuery is one baseline row.
@@ -246,50 +271,86 @@ func TestRegexUnicodeOptionReusable(t *testing.T) {
 	}
 }
 
+// regexUnicodeMarkedNumParams are the params that the builder stores for the
+// safe numeric pattern: compact, with the number_parser marker (#113).
+const regexUnicodeMarkedNumParams = `{"pattern":"order-(\\d+)","group":1,"number_parser":"strict_decimal_v1"}`
+
 func TestRegexUnicodeSafePatternKeepsBytes(t *testing.T) {
+	// A RegexExtractInt spec always stores number_parser (#113).
 	cfg, err := NewConfig(WithRegexExtractIntTransformer("$.code", "num", regexUnicodeCodePattern, 1))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := string(regexUnicodeStoredParams(t, &cfg, "$.code", "num")); got != `{"pattern":"order-(\\d+)","group":1}` {
-		t.Fatalf("stored params = %s", got)
+	if got := string(regexUnicodeStoredParams(t, &cfg, "$.code", "num")); got != regexUnicodeMarkedNumParams {
+		t.Fatalf("stored params = %s, want %s", got, regexUnicodeMarkedNumParams)
 	}
-	callerBytes := []byte(`{ "pattern" : "order-(\\d+)",  "group": 1 }`)
+	callerBytes := []byte(`{ "pattern" : "order-(\\d+)",  "group": 1, "extra": true }`)
 	cfg, err = NewConfig(WithRegisteredTransformer("$.code", "num", TransformerRegexExtractInt, callerBytes))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := regexUnicodeStoredParams(t, &cfg, "$.code", "num"); !bytes.Equal(got, callerBytes) {
+	if got := string(regexUnicodeStoredParams(t, &cfg, "$.code", "num")); got != regexUnicodeMarkedNumParams {
+		t.Fatalf("numeric stored params = %s, want the compact marked bytes %s", got, regexUnicodeMarkedNumParams)
+	}
+
+	// A RegexExtract (string) spec keeps the caller's bytes.
+	callerBytes = []byte(`{ "pattern" : "order-(\\d+)",  "group": 1 }`)
+	cfg, err = NewConfig(WithRegisteredTransformer("$.code", "str", TransformerRegexExtract, callerBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := regexUnicodeStoredParams(t, &cfg, "$.code", "str"); !bytes.Equal(got, callerBytes) {
 		t.Fatalf("stored params = %s, want caller bytes %s", got, callerBytes)
+	}
+	cfg, err = NewConfig(WithRegexExtractTransformer("$.code", "str", regexUnicodeCodePattern, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(regexUnicodeStoredParams(t, &cfg, "$.code", "str")); got != `{"pattern":"order-(\\d+)","group":1}` {
+		t.Fatalf("string stored params = %s, want no number_parser", got)
 	}
 }
 
 // TestRegexUnicodeStoredParamsOwnBuffer: the stored spec does not share the
 // caller's params buffer, so a change to that buffer after NewConfig does not
-// change the stored or encoded params.
+// change the stored or encoded params. A RegexExtract spec keeps the caller's
+// bytes; a RegexExtractInt spec stores the compact marked bytes in a fresh
+// buffer.
 func TestRegexUnicodeStoredParamsOwnBuffer(t *testing.T) {
 	want := `{ "pattern" : "order-(\\d+)",  "group": 1 }`
-	callerBytes := []byte(want)
-	cfg, err := NewConfig(WithRegisteredTransformer("$.code", "num", TransformerRegexExtractInt, callerBytes,
-		WithTransformerFailureMode(TransformerFailureSoft)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range callerBytes {
-		callerBytes[i] = ' '
-	}
-	if got := string(regexUnicodeStoredParams(t, &cfg, "$.code", "num")); got != want {
-		t.Fatalf("stored params = %s, want %s", got, want)
-	}
-	idx := mustDecodeRegexUnicode(t, mustEncodeUncompressed(t, buildRegexUnicodeIndex(t, cfg)))
-	// Encode stores compact JSON.
 	var compact bytes.Buffer
 	if err := json.Compact(&compact, []byte(want)); err != nil {
 		t.Fatal(err)
 	}
-	configParams, repParams := regexUnicodeSectionParams(t, idx, "num")
-	if string(configParams) != compact.String() || string(repParams) != compact.String() {
-		t.Fatalf("encoded params = %s / %s, want %s", configParams, repParams, compact.String())
+	for _, tc := range []struct {
+		name         string
+		id           TransformerID
+		stored       string
+		encodedAfter string
+	}{
+		{"regex extract", TransformerRegexExtract, want, compact.String()},
+		{"regex extract int", TransformerRegexExtractInt, regexUnicodeMarkedNumParams, regexUnicodeMarkedNumParams},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			callerBytes := []byte(want)
+			cfg, err := NewConfig(WithRegisteredTransformer("$.code", "num", tc.id, callerBytes,
+				WithTransformerFailureMode(TransformerFailureSoft)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range callerBytes {
+				callerBytes[i] = ' '
+			}
+			if got := string(regexUnicodeStoredParams(t, &cfg, "$.code", "num")); got != tc.stored {
+				t.Fatalf("stored params = %s, want %s", got, tc.stored)
+			}
+			idx := mustDecodeRegexUnicode(t, mustEncodeUncompressed(t, buildRegexUnicodeIndex(t, cfg)))
+			// Encode stores compact JSON.
+			configParams, repParams := regexUnicodeSectionParams(t, idx, "num")
+			if string(configParams) != tc.encodedAfter || string(repParams) != tc.encodedAfter {
+				t.Fatalf("encoded params = %s / %s, want %s", configParams, repParams, tc.encodedAfter)
+			}
+		})
 	}
 }
 
@@ -301,6 +362,14 @@ func TestRegexUnicodeRejectsReservedKeys(t *testing.T) {
 			`{"pattern":"x","group":0,"source_pattern":""}`,
 			`{"pattern":"x","group":0,"frozen_unicode":null}`,
 			`{"pattern":"x","group":0,"source_pattern":"x","frozen_unicode":"17.0.0"}`,
+			`{"pattern":"x","group":0,"number_parser":"strict_decimal_v1"}`,
+			`{"pattern":"x","group":0,"number_parser":"anything"}`,
+			`{"pattern":"x","group":0,"NUMBER_PARSER":"strict_decimal_v1"}`,
+			`{"pattern":"x","group":0,"number_parser":null}`,
+			`{"pattern":"x","group":0,"number_parser":""}`,
+			`{"pattern":"x","group":0,"number_parser":5}`,
+			`{"pattern":"x","group":0,"number_parser":"a","number_parser":"b"}`,
+			`{"pattern":"x","group":0,"number_parser":"a","Number_Parser":"b"}`,
 		} {
 			_, err := NewConfig(WithRegisteredTransformer("$.name", "a", id, []byte(params)))
 			if err == nil || !strings.Contains(err.Error(), "builder owns") {
@@ -308,7 +377,7 @@ func TestRegexUnicodeRejectsReservedKeys(t *testing.T) {
 			}
 		}
 	}
-	params := []byte(`{"layout":"2006-01-02","source_pattern":"x","frozen_unicode":"17.0.0"}`)
+	params := []byte(`{"layout":"2006-01-02","source_pattern":"x","frozen_unicode":"17.0.0","number_parser":"x"}`)
 	if _, err := NewConfig(WithRegisteredTransformer("$.date", "d", TransformerCustomDateToEpochMs, params)); err != nil {
 		t.Fatalf("non-regex transformer with the same keys: %v", err)
 	}

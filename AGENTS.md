@@ -93,7 +93,7 @@ Transform values before indexing via `GINConfig.fieldTransformers`. Use cases: d
 | String | `EmailDomain` | Extract domain from email | `alice@example.com` → `example.com` |
 | String | `URLHost` | Extract host from URL | `https://api.example.com/v1` → `api.example.com` |
 | String | `RegexExtract(pattern, group)` | Extract via regex capture | Pattern: `ERROR\[(\w+)\]:`, group 1 |
-| Numeric | `RegexExtractInt(pattern, group)` | Extract + convert to float64 | `order-12345` → `12345` |
+| Numeric | `RegexExtractInt(pattern, group)` | Extract + convert to float64 (plain decimal captures only) | `order-12345` → `12345` |
 | Numeric | `IPv4ToInt` | IPv4 to uint32 for ranges | `192.168.1.1` → `3232235777` |
 | Helper | `CIDRToRange(cidr)` | Parse CIDR to start/end float64 | `192.168.1.0/24` → `(start, end)` |
 | Helper | `InSubnet(path, cidr)` | Returns []Predicate for subnet check | `InSubnet("$.ip", "10.0.0.0/8")` |

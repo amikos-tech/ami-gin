@@ -2,6 +2,9 @@ package gin
 
 import (
 	"encoding/json"
+	"math"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -552,6 +555,48 @@ func TestReconstructedRegexExtractIntRejectsMissingDigits(t *testing.T) {
 				t.Fatalf("transformer() = %v, want failure", got)
 			}
 		})
+	}
+}
+
+// TestReconstructedRegexExtractIntGrammar runs the grammar reject table of the
+// exported function through the closure that ReconstructTransformer returns,
+// with and without the number_parser marker in the params.
+func TestReconstructedRegexExtractIntGrammar(t *testing.T) {
+	for _, params := range []string{
+		`{"pattern":"x: (\\S+)","group":1}`,
+		`{"pattern":"x: (\\S+)","group":1,"number_parser":"strict_decimal_v1"}`,
+	} {
+		fn, err := ReconstructTransformer(TransformerRegexExtractInt, json.RawMessage(params))
+		if err != nil {
+			t.Fatalf("ReconstructTransformer(%s) error = %v", params, err)
+		}
+		// The 400-digit capture overflows float64.
+		for _, in := range []string{"x: 1e3", "x: 1E3", "x: +5", "x: Inf", "x: NaN", "x: 0x10", "x: 1_000", "x: -", "x: .", "x: 1.2.3", "x: " + strings.Repeat("9", 400)} {
+			if got, ok := fn(in); ok {
+				t.Errorf("reconstructed(%q) = %v, want ok = false", in, got)
+			}
+		}
+		for in, want := range map[string]float64{"x: 5": 5, "x: -5.5": -5.5, "x: .5": 0.5, "x: 1.14": 1.14} {
+			got, ok := fn(in)
+			if !ok || got.(float64) != want {
+				t.Errorf("reconstructed(%q) = %v, %v, want %v, true", in, got, ok, want)
+			}
+		}
+		// A long fraction (#113) gets the strconv value, not NaN.
+		longFraction := "0." + strings.Repeat("1", 320)
+		want, err := strconv.ParseFloat(longFraction, 64)
+		if err != nil {
+			t.Fatalf("strconv.ParseFloat(%.30q) error = %v", longFraction, err)
+		}
+		got, ok := fn("x: " + longFraction)
+		if !ok {
+			t.Fatalf("reconstructed(%.30q) ok = false, want true", longFraction)
+		}
+		gotFloat := got.(float64)
+		if math.IsNaN(gotFloat) || math.IsInf(gotFloat, 0) || math.Float64bits(gotFloat) != math.Float64bits(want) {
+			t.Errorf("reconstructed(%.30q) = %v (bits %#x), want finite %v (bits %#x)",
+				longFraction, gotFloat, math.Float64bits(gotFloat), want, math.Float64bits(want))
+		}
 	}
 }
 

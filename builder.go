@@ -228,12 +228,34 @@ func WithCodec(codec DocIDCodec) BuilderOption {
 	}
 }
 
+// NewBuilder creates a builder. A RegexExtractInt companion in a decoded config
+// that lacks the number_parser marker (#113), or holds a value this reader
+// does not know, is registered again with the marker, so the builder writes
+// numbers with the parser it uses; see upgradeLegacyNumberParsers. A
+// placeholder companion (its regex did not compile, or the compile timed out,
+// at Decode) is not upgraded, and NewBuilder still rejects it. The decoded
+// config is not changed.
 func NewBuilder(config GINConfig, numRGs int, opts ...BuilderOption) (*GINBuilder, error) {
+	return newBuilder(config, numRGs, true, opts...)
+}
+
+// newBuilder is NewBuilder. upgradeNumberParser is false only in tests that
+// build legacy fixtures: the builder then keeps unmarked RegexExtractInt specs
+// unmarked, as an index written before #113 holds them.
+func newBuilder(config GINConfig, numRGs int, upgradeNumberParser bool, opts ...BuilderOption) (*GINBuilder, error) {
 	if numRGs <= 0 {
 		return nil, errors.New("numRGs must be greater than 0")
 	}
 	if err := config.validate(); err != nil {
 		return nil, err
+	}
+	// The upgrade runs before the size checks, so they see the marker bytes.
+	// A placeholder companion is left as it is, so checkExecutableTransformers
+	// still rejects it.
+	if upgradeNumberParser {
+		if err := config.upgradeLegacyNumberParsers(); err != nil {
+			return nil, err
+		}
 	}
 	if err := config.checkSerializedSizeLimits(); err != nil {
 		return nil, err
