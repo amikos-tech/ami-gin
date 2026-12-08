@@ -305,6 +305,13 @@ check-simd-docs:
 .PHONY: lint
 lint: check-validator-markers check-notice-version check-simd-docs
 	$(GOLANGCI_LINT_CMD) run
+	$(MAKE) lint-simd
+
+# Findings differ per tag set: in the untagged run, unused can flag code that only
+# simdjson-tagged files call. So lint runs both.
+.PHONY: lint-simd
+lint-simd:
+	$(GOLANGCI_LINT_CMD) run --build-tags simdjson
 
 .PHONY: lint-fix
 lint-fix:
@@ -336,8 +343,9 @@ help:
 	@echo "  cross-toolchain-unit - Run the Unicode-sensitive unit tests on $(XTC_NEW_GO)"
 	@echo "  regex-unicode-legacy-goldens - Regenerate the legacy regex goldens in testdata/regex-unicode with the pre-#115 builder ($(REGEX_PRE115_REF))"
 	@echo "  old-reader-check - Decode indexes from the current builder with the pre-#115 ($(REGEX_PRE115_REF)) and v1.6.0 ($(REGEX_V160_REF)) readers"
-	@echo "  lint      - Run validator marker checks and golangci-lint"
+	@echo "  lint      - Run validator marker checks and golangci-lint (untagged and --build-tags simdjson)"
 	@echo "  lint-fix  - Run golangci-lint with auto-fix"
+	@echo "  lint-simd - Run golangci-lint with --build-tags simdjson"
 	@echo "  security-scan - Run govulncheck against default and simdjson-tagged call graphs"
 	@echo "  clean     - Remove generated files"
 	@echo "  help      - Show this help"

@@ -42,7 +42,7 @@ func TestSIMDDocumentLifecycleCleanupRunsExactlyOnce(t *testing.T) {
 				logging.NewNoop(),
 			)
 
-			if got != tc.walkErr {
+			if got != tc.walkErr { //nolint:errorlint // identity check by design: finishSIMDDocument must return the walk error itself, not a wrapper
 				t.Fatalf("finishSIMDDocument() = %v, want unchanged %v", got, tc.walkErr)
 			}
 			if walkCalls != 1 || closeCalls != 1 {
@@ -319,7 +319,7 @@ func TestSIMDDocumentLifecycleCloseFailurePoisonsBuilder(t *testing.T) {
 			parser.closeCalls,
 		)
 	}
-	if builder.Err() != storedErr {
+	if builder.Err() != storedErr { //nolint:errorlint // identity check by design: builder.Err() must stay the same stored error pointer
 		t.Fatalf("builder.Err() changed from %p to %p", storedErr, builder.Err())
 	}
 }
