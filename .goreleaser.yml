@@ -22,10 +22,43 @@ release:
     - Adaptive high-cardinality indexing keeps exact pruning for hot values while compacting the long tail.
     - Derived representations add companion transformer-backed query aliases via `gin.As(alias, value)`.
     - Indexes built by `v0.1.0` must be rebuilt; `Decode()` now expects wire format `v8`.
+    {{- else if eq .Tag "v1.7.0" -}}
+    GIN Index v1.7.0 release.
+
+    The wire format stays v11. Read these rules before you upgrade.
+
+    Reader rules:
+
+    - Reader-version boundary: v1.6.0 readers understand an unknown `trigram_unicode_version` token for trigrams but still prune the `ToLower`, `EmailDomain` and `URLHost` companions. Upgrade all readers to this release before any writer records a new token.
+    - Rollout order: upgrade every reader before a writer builds new indexes. A reader older than this release ignores the `number_parser` marker and keeps its old number parser, so `Normalized` there can prune a matching row group.
+
+    Rebuild rules:
+
+    - Rebuild advisory: rebuild indexes that ami-gin v1.6.0 or older built with a binary compiled by Go 1.27 or newer, if the data can hold Unicode 16 or 17 characters (`gin-index build` or `BuildFromParquet`, from the source JSON or Parquet). There is no in-place migration, and this release has no tool that detects affected indexes. Migration tooling is tracked in #112. Indexes built with Go 1.21-1.26 are not affected.
+    - On upgraded readers, legacy regex companions without frozen metadata stop pruning when their patterns are classified as potentially Unicode-sensitive. This includes Unicode classes, some non-ASCII case-insensitive patterns, and conservatively classified explicit ranges. Other companions retain pruning. Rebuild affected indexes from source data to restore pruning.
+    - `GINConfig.TrigramMinLength` above 3 no longer loses matches: new builds clamp it to 3. Indexes built earlier with a value above 3 can hide matches, so upgraded readers return every row group for `Contains` and `Regex` on those indexes until they are rebuilt. `Encode` returns an error for such an index if its config is nil or stores a `TrigramMinLength` at or below that trigram index's N. Upgrade readers or rebuild the affected indexes: older readers still lose matches on them.
+    - Legacy number parser: a decoded `RegexExtractInt` companion without the new `number_parser` marker returns all row groups (degrade reason `legacy_number_parser`) until you rebuild the index from source data. Predicates on the raw source path and on other companions still prune.
+
+    Behaviour changes in `RegexExtractInt`:
+
+    - The exported `gin.RegexExtractInt` accepts only a plain decimal capture: an optional leading minus sign, ASCII digits, at most one dot, and at least one digit. `+5`, `1e3`, `0x1p4`, `1_000`, `Inf` and `NaN` now return `ok=false`.
+    - The stored function of a `RegexExtractInt` companion now uses the same parser, so it is correctly rounded and the same on every CPU. A capture that overflows float64 now returns `ok=false`. Overflow used to be rejected under `NumericFailureMode`; it now falls under the companion's transformer `FailureMode`: in hard mode (the default) `AddDocument` fails, and in soft mode only that companion value is skipped. A long fraction now gets its correctly rounded value.
+
+    Query values that you prepare yourself:
+
+    - Lowering companions: on Go 1.27, a query value that you prepare with `strings.ToLower` can miss a match. Use `Normalized`, or `gin.ToLower`, `gin.EmailDomain` and `gin.URLHost`.
+    - Regex companions: an `As` value that you prepare with `gin.RegexExtract(p, g)(raw)` on another Go version can differ from the index. Use `Normalized`.
+    - An upgrade or a rebuild does not fix a value that the caller prepared.
+
+    See https://github.com/amikos-tech/ami-gin/blob/{{ .Tag }}/CHANGELOG.md for the full list of changes.
+
+    The optional SIMD parser requires an opt-in build tag and a native dependency; see https://github.com/amikos-tech/ami-gin/blob/{{ .Tag }}/docs/simd-deployment.md for loading and ownership guidance. See README for installation, examples, and known limitations.
     {{- else -}}
     GIN Index {{ .Tag }} release.
 
     This release continues the library-first module surface and the current adopter guidance. The optional SIMD parser requires an opt-in build tag and a native dependency; see https://github.com/amikos-tech/ami-gin/blob/{{ .Tag }}/docs/simd-deployment.md for loading and ownership guidance. See README for installation, examples, and known limitations.
+
+    For upgrade notes, see https://github.com/amikos-tech/ami-gin/blob/{{ .Tag }}/CHANGELOG.md.
     {{- end }}
 
 changelog:

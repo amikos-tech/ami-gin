@@ -91,47 +91,61 @@ func TestSIMDDocumentationContract(t *testing.T) {
 
 	mutations := []struct {
 		name       string
-		mutate     func(*simdDocumentationInputs)
+		mutate     func(testing.TB, *simdDocumentationInputs)
 		diagnostic string
 	}{
 		{
 			name: "parser guide path",
-			mutate: func(in *simdDocumentationInputs) {
+			mutate: func(_ testing.TB, in *simdDocumentationInputs) {
 				in.parser = strings.Replace(in.parser, "docs/simd-deployment.md", "docs/simd-moved.md", 1)
 			},
 			diagnostic: "parser guide path",
 		},
 		{
 			name: "README guide link",
-			mutate: func(in *simdDocumentationInputs) {
+			mutate: func(_ testing.TB, in *simdDocumentationInputs) {
 				in.readme = strings.Replace(in.readme, "](docs/simd-deployment.md)", "](docs/simd-moved.md)", 1)
 			},
 			diagnostic: "README guide link",
 		},
 		{
 			name: "CHANGELOG guide link",
-			mutate: func(in *simdDocumentationInputs) {
+			mutate: func(_ testing.TB, in *simdDocumentationInputs) {
 				in.changelog = strings.Replace(in.changelog, "](docs/simd-deployment.md)", "](docs/simd-moved.md)", 1)
 			},
 			diagnostic: "CHANGELOG guide link",
 		},
 		{
 			name: "effective bootstrap pin",
-			mutate: func(in *simdDocumentationInputs) {
+			mutate: func(_ testing.TB, in *simdDocumentationInputs) {
 				in.guide = strings.Replace(in.guide, "/blob/"+in.effectiveVersion+"/docs/bootstrap.md", "/blob/main/docs/bootstrap.md", 1)
 			},
 			diagnostic: "effective-tag bootstrap link",
 		},
 		{
 			name: "release guide link",
-			mutate: func(in *simdDocumentationInputs) {
+			mutate: func(_ testing.TB, in *simdDocumentationInputs) {
 				in.release = strings.Replace(in.release, "/docs/simd-deployment.md", "/docs/simd-moved.md", 1)
 			},
 			diagnostic: "release header guide link",
 		},
 		{
+			name: "release guide link in generic branch",
+			mutate: func(t testing.TB, in *simdDocumentationInputs) {
+				in.release = replaceLast(t, in.release, "/docs/simd-deployment.md", "/docs/simd-moved.md")
+			},
+			diagnostic: "release header guide link",
+		},
+		{
+			name: "release opt-in wording in generic branch",
+			mutate: func(t testing.TB, in *simdDocumentationInputs) {
+				in.release = replaceLast(t, in.release, "opt-in build tag", "build tag")
+			},
+			diagnostic: "release header opt-in native wording",
+		},
+		{
 			name: "example body",
-			mutate: func(in *simdDocumentationInputs) {
+			mutate: func(_ testing.TB, in *simdDocumentationInputs) {
 				in.guide = strings.Replace(in.guide, "const numRGs = 1", "const numRGs = 2", 1)
 			},
 			diagnostic: "SIMD example snippet",
@@ -140,7 +154,7 @@ func TestSIMDDocumentationContract(t *testing.T) {
 	for _, mutation := range mutations {
 		t.Run("rejects "+mutation.name+" drift", func(t *testing.T) {
 			mutated := inputs
-			mutation.mutate(&mutated)
+			mutation.mutate(t, &mutated)
 			requireSIMDDocumentationFailure(t, mutated, mutation.diagnostic)
 		})
 	}
@@ -177,6 +191,18 @@ func TestSIMDDocumentationContract(t *testing.T) {
 			t.Fatalf("effectiveSIMDModule error = %v, want unversioned replacement diagnostic", err)
 		}
 	})
+}
+
+// replaceLast replaces the last occurrence of old, so a mutation can break the
+// second copy of a text that appears in two header branches. It fails the test
+// when old is missing, so a stale target does not pass as an unchanged input.
+func replaceLast(t testing.TB, s, old, replacement string) string {
+	t.Helper()
+	i := strings.LastIndex(s, old)
+	if i < 0 {
+		t.Fatalf("replaceLast: %q is not in the input", old)
+	}
+	return s[:i] + replacement + s[i+len(old):]
 }
 
 func requireSIMDDocumentationFailure(t *testing.T, inputs simdDocumentationInputs, diagnostic string) {
@@ -316,13 +342,30 @@ func validateSIMDDocumentationInputs(inputs simdDocumentationInputs) error {
 		return errors.Errorf("effective-tag bootstrap link must be %s", bootstrapLink)
 	}
 
-	releaseLink := "https://github.com/amikos-tech/ami-gin/blob/{{ .Tag }}/" + simdDeploymentGuidePath
-	if !strings.Contains(inputs.release, releaseLink) {
-		return errors.Errorf("release header guide link must be %s", releaseLink)
+	releaseLink := releaseBlobBase + "{{ .Tag }}/" + simdDeploymentGuidePath
+	header, err := extractReleaseHeader(inputs.release)
+	if err != nil {
+		return errors.Wrap(err, "release header")
 	}
-	for _, phrase := range []string{"optional SIMD parser", "opt-in build tag", "native dependency"} {
-		if !strings.Contains(inputs.release, phrase) {
-			return errors.Errorf("release header opt-in native wording is missing %q", phrase)
+	branches, err := splitReleaseHeaderBranches(header)
+	if err != nil {
+		return errors.Wrap(err, "release header")
+	}
+	for _, want := range []struct{ name, condition string }{
+		{"v1.7.0", releaseHeaderV170Condition},
+		{"generic", ""},
+	} {
+		branch, ok := findReleaseHeaderBranch(branches, want.condition)
+		if !ok {
+			return errors.Errorf("release header branch %s is missing", want.name)
+		}
+		if !strings.Contains(branch.body, releaseLink) {
+			return errors.Errorf("release header guide link in the %s branch must be %s", want.name, releaseLink)
+		}
+		for _, phrase := range releaseSIMDPhrases {
+			if !strings.Contains(branch.body, phrase) {
+				return errors.Errorf("release header opt-in native wording is missing %q in the %s branch", phrase, want.name)
+			}
 		}
 	}
 
