@@ -518,6 +518,13 @@ func TestReleaseHeaderV170RawBranchUsesTagTemplate(t *testing.T) {
 			t.Errorf("validateV170RawTagLinks accepted a hard-coded tag for %s", path)
 		}
 	}
+
+	// Keep the templated links and add one hard-coded link, so only the hard-code check can fail.
+	extra := branch.body + "See " + releaseBlobBase + releaseTagV170 + "/README.md.\n"
+	err = validateV170RawTagLinks(extra)
+	if err == nil || !strings.Contains(err.Error(), "hard-codes its tag") {
+		t.Errorf("validateV170RawTagLinks(extra hard-coded link) = %v, want a hard-codes its tag error", err)
+	}
 }
 
 const (
