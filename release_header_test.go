@@ -673,10 +673,7 @@ func validateV170Rules(rendered string) error {
 			name:  "rebuild advisory",
 			match: func(line string) bool { return strings.HasPrefix(line, "- Rebuild advisory:") },
 			conditions: []string{
-				"rebuild indexes",
-				"ami-gin v1.6.0 or older",
-				"binary compiled by Go 1.27 or newer",
-				textUnicode1617,
+				"Rebuild advisory: rebuild indexes that ami-gin v1.6.0 or older built with a binary compiled by Go 1.27 or newer, if the data can hold " + textUnicode1617,
 				"from the source JSON or Parquet",
 				"There is no in-place migration",
 				textNoDetectTool,
@@ -772,6 +769,8 @@ func TestReleaseHeaderV170RulesRejectWrongAdvice(t *testing.T) {
 	mutations := []struct{ old, replacement string }{
 		{"ami-gin v1.6.0 or older", "this release"},
 		{"Go 1.27 or newer", "Go 1.26"},
+		{"rebuild indexes that ami-gin", "do not rebuild indexes that ami-gin"},
+		{"if the data can hold", "unless the data can hold"},
 		{textUnicode1617, "ASCII characters"},
 		{"There is no in-place migration", "There is an in-place migration"},
 		{textNoDetectTool, "a tool that detects affected indexes"},
