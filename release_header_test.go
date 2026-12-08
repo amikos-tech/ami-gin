@@ -462,15 +462,28 @@ func TestSplitReleaseHeaderBranches(t *testing.T) {
 	}
 }
 
-func TestReleaseHeaderBranchOrder(t *testing.T) {
+// loadReleaseHeader reads .goreleaser.yml and returns its release.header block.
+func loadReleaseHeader(t *testing.T) string {
+	t.Helper()
 	header, err := extractReleaseHeader(string(readTestFile(t, filepath.Join(repositoryRoot(t), ".goreleaser.yml"))))
 	if err != nil {
 		t.Fatalf("extractReleaseHeader: %v", err)
 	}
-	branches, err := splitReleaseHeaderBranches(header)
+	return header
+}
+
+// loadReleaseHeaderBranches returns the branches of the release.header block of .goreleaser.yml.
+func loadReleaseHeaderBranches(t *testing.T) []releaseHeaderBranch {
+	t.Helper()
+	branches, err := splitReleaseHeaderBranches(loadReleaseHeader(t))
 	if err != nil {
 		t.Fatalf("splitReleaseHeaderBranches: %v", err)
 	}
+	return branches
+}
+
+func TestReleaseHeaderBranchOrder(t *testing.T) {
+	branches := loadReleaseHeaderBranches(t)
 	got := make([]string, 0, len(branches))
 	for _, branch := range branches {
 		got = append(got, branch.condition)
@@ -485,7 +498,7 @@ func TestReleaseHeaderBranchOrder(t *testing.T) {
 // tag template, like the generic branch and the SIMD link, so the text stays correct if
 // the branch is copied or its tag match changes.
 func validateV170RawTagLinks(body string) error {
-	for _, path := range []string{"CHANGELOG.md", "docs/simd-deployment.md"} {
+	for _, path := range releaseV170LinkPaths {
 		if !strings.Contains(body, "blob/{{ .Tag }}/"+path) {
 			return errors.Errorf("the v1.7.0 branch must link blob/{{ .Tag }}/%s", path)
 		}
@@ -497,14 +510,7 @@ func validateV170RawTagLinks(body string) error {
 }
 
 func TestReleaseHeaderV170RawBranchUsesTagTemplate(t *testing.T) {
-	header, err := extractReleaseHeader(string(readTestFile(t, filepath.Join(repositoryRoot(t), ".goreleaser.yml"))))
-	if err != nil {
-		t.Fatalf("extractReleaseHeader: %v", err)
-	}
-	branches, err := splitReleaseHeaderBranches(header)
-	if err != nil {
-		t.Fatalf("splitReleaseHeaderBranches: %v", err)
-	}
+	branches := loadReleaseHeaderBranches(t)
 	branch, ok := findReleaseHeaderBranch(branches, releaseHeaderV170Condition)
 	if !ok {
 		t.Fatal("v1.7.0 branch is missing")
@@ -512,7 +518,7 @@ func TestReleaseHeaderV170RawBranchUsesTagTemplate(t *testing.T) {
 	if err := validateV170RawTagLinks(branch.body); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"CHANGELOG.md", "docs/simd-deployment.md"} {
+	for _, path := range releaseV170LinkPaths {
 		hardCoded := strings.Replace(branch.body, "blob/{{ .Tag }}/"+path, "blob/"+releaseTagV170+"/"+path, 1)
 		if err := validateV170RawTagLinks(hardCoded); err == nil {
 			t.Errorf("validateV170RawTagLinks accepted a hard-coded tag for %s", path)
@@ -521,7 +527,7 @@ func TestReleaseHeaderV170RawBranchUsesTagTemplate(t *testing.T) {
 
 	// Keep the templated links and add one hard-coded link, so only the hard-code check can fail.
 	extra := branch.body + "See " + releaseBlobBase + releaseTagV170 + "/README.md.\n"
-	err = validateV170RawTagLinks(extra)
+	err := validateV170RawTagLinks(extra)
 	if err == nil || !strings.Contains(err.Error(), "hard-codes its tag") {
 		t.Errorf("validateV170RawTagLinks(extra hard-coded link) = %v, want a hard-codes its tag error", err)
 	}
@@ -547,6 +553,7 @@ const (
 var (
 	releaseHeaderTags        = []string{releaseTagV010, releaseTagV020, releaseTagV160, releaseTagV170, releaseTagV180}
 	releaseHeaderGenericTags = []string{releaseTagV160, releaseTagV180}
+	releaseV170LinkPaths     = []string{"CHANGELOG.md", simdDeploymentGuidePath}
 	releaseSIMDPhrases       = []string{"optional SIMD parser", "opt-in build tag", "native dependency"}
 
 	// releaseV170OnlyMarkers must not appear in the notes of any other tag.
@@ -568,11 +575,7 @@ const (
 
 func renderReleaseHeader(t *testing.T, tag string) string {
 	t.Helper()
-	header, err := extractReleaseHeader(string(readTestFile(t, filepath.Join(repositoryRoot(t), ".goreleaser.yml"))))
-	if err != nil {
-		t.Fatalf("extractReleaseHeader: %v", err)
-	}
-	tmpl, err := template.New("header").Option("missingkey=error").Parse(header)
+	tmpl, err := template.New("header").Option("missingkey=error").Parse(loadReleaseHeader(t))
 	if err != nil {
 		t.Fatalf("parse release header: %v", err)
 	}
@@ -589,7 +592,7 @@ func genericReleaseHeader(tag string) string {
 	return "GIN Index " + tag + " release.\n\n" +
 		"This release continues the library-first module surface and the current adopter guidance. " +
 		"The optional SIMD parser requires an opt-in build tag and a native dependency; see " +
-		releaseBlobBase + tag + "/docs/simd-deployment.md for loading and ownership guidance. " +
+		releaseBlobBase + tag + "/" + simdDeploymentGuidePath + " for loading and ownership guidance. " +
 		"See README for installation, examples, and known limitations.\n\n" +
 		"For upgrade notes, see " + releaseBlobBase + tag + "/CHANGELOG.md.\n"
 }
@@ -636,7 +639,7 @@ func TestReleaseHeaderRendersPerTag(t *testing.T) {
 			if !strings.HasPrefix(rendered, prefix) {
 				t.Errorf("unexpected start: %q", rendered)
 			}
-			requireContainsAll(t, rendered, append([]string{releaseBlobBase + tag + "/docs/simd-deployment.md"}, releaseSIMDPhrases...))
+			requireContainsAll(t, rendered, append([]string{releaseBlobBase + tag + "/" + simdDeploymentGuidePath}, releaseSIMDPhrases...))
 			if !strings.HasSuffix(rendered, "For upgrade notes, see "+releaseBlobBase+tag+"/CHANGELOG.md.\n") {
 				t.Errorf("generic notes must end with the CHANGELOG pointer: %q", rendered)
 			}
@@ -699,7 +702,7 @@ func TestReleaseHeaderRendersPerTag(t *testing.T) {
 
 		// SIMD sentence and CHANGELOG pointer under the rendered tag.
 		requireContainsAll(t, rendered, append([]string{
-			releaseBlobBase + releaseTagV170 + "/docs/simd-deployment.md",
+			releaseBlobBase + releaseTagV170 + "/" + simdDeploymentGuidePath,
 			releaseBlobBase + releaseTagV170 + "/CHANGELOG.md",
 		}, releaseSIMDPhrases...))
 

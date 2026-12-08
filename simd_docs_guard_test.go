@@ -342,7 +342,7 @@ func validateSIMDDocumentationInputs(inputs simdDocumentationInputs) error {
 		return errors.Errorf("effective-tag bootstrap link must be %s", bootstrapLink)
 	}
 
-	releaseLink := "https://github.com/amikos-tech/ami-gin/blob/{{ .Tag }}/" + simdDeploymentGuidePath
+	releaseLink := releaseBlobBase + "{{ .Tag }}/" + simdDeploymentGuidePath
 	header, err := extractReleaseHeader(inputs.release)
 	if err != nil {
 		return errors.Wrap(err, "release header")
@@ -362,7 +362,7 @@ func validateSIMDDocumentationInputs(inputs simdDocumentationInputs) error {
 		if !strings.Contains(branch.body, releaseLink) {
 			return errors.Errorf("release header guide link in the %s branch must be %s", want.name, releaseLink)
 		}
-		for _, phrase := range []string{"optional SIMD parser", "opt-in build tag", "native dependency"} {
+		for _, phrase := range releaseSIMDPhrases {
 			if !strings.Contains(branch.body, phrase) {
 				return errors.Errorf("release header opt-in native wording is missing %q in the %s branch", phrase, want.name)
 			}
