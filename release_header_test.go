@@ -788,6 +788,15 @@ func validateV170Rules(rendered string) error {
 			},
 		},
 		{
+			name:  "rollout order",
+			match: func(line string) bool { return strings.HasPrefix(line, "- Rollout order:") },
+			conditions: []string{
+				"upgrade every reader before a writer builds new indexes",
+				"ignores the `number_parser` marker",
+				"`Normalized` there can prune a matching row group",
+			},
+		},
+		{
 			name:  "reader-version boundary",
 			match: func(line string) bool { return strings.HasPrefix(line, "- Reader-version boundary:") },
 			conditions: []string{
@@ -853,6 +862,10 @@ func TestReleaseHeaderV170RulesRejectWrongAdvice(t *testing.T) {
 		{"on Go 1.27, a query value", "a query value"},
 		{"can differ from the index", "cannot differ from the index"},
 		{"can differ from the index", "matches the index"},
+		{"ignores the `number_parser` marker", "honours the `number_parser` marker"},
+		{"can prune a matching row group", "is safe"},
+		{"can prune a matching row group", "cannot prune a matching row group"},
+		{"upgrade every reader before a writer", "upgrade a writer before every reader"},
 	}
 	for _, mutation := range mutations {
 		t.Run(mutation.old, func(t *testing.T) {
