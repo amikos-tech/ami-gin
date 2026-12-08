@@ -481,7 +481,8 @@ func TestReleaseHeaderBranchOrder(t *testing.T) {
 }
 
 // validateV170RawTagLinks checks that the raw v1.7.0 branch builds its links from the
-// rendered tag, so a re-tag keeps working links.
+// tag template, like the generic branch and the SIMD link, so the text stays correct if
+// the branch is copied or its tag match changes.
 func validateV170RawTagLinks(body string) error {
 	for _, path := range []string{"CHANGELOG.md", "docs/simd-deployment.md"} {
 		if !strings.Contains(body, "blob/{{ .Tag }}/"+path) {
