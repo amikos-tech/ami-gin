@@ -713,6 +713,24 @@ func validateV170Rules(rendered string) error {
 			},
 		},
 		{
+			name:  "lowering query-value warning",
+			match: func(line string) bool { return strings.HasPrefix(line, "- Lowering companions:") },
+			conditions: []string{
+				"`strings.ToLower`",
+				"`Normalized`",
+				"`gin.ToLower`, `gin.EmailDomain` and `gin.URLHost`",
+			},
+		},
+		{
+			name:  "regex query-value warning",
+			match: func(line string) bool { return strings.HasPrefix(line, "- Regex companions:") },
+			conditions: []string{
+				"`gin.RegexExtract(p, g)(raw)`",
+				"`As`",
+				"`Normalized`",
+			},
+		},
+		{
 			name:  "reader-version boundary",
 			match: func(line string) bool { return strings.HasPrefix(line, "- Reader-version boundary:") },
 			conditions: []string{
@@ -761,6 +779,7 @@ func TestReleaseHeaderV170RulesRejectWrongAdvice(t *testing.T) {
 		{"returns all row groups (degrade", "keeps pruning (degrade"},
 		{"until you rebuild the index from source data", "until you upgrade"},
 		{"still prune the", "no longer prune the"},
+		{"another Go version can differ from the index. Use `Normalized`.", "another Go version can differ from the index."},
 		{"`trigram_unicode_version`", "`trigram_version`"},
 		{"`ToLower`, `EmailDomain` and `URLHost`", "`ToLower` and `URLHost`"},
 		{"The stored function of a `RegexExtractInt` companion", "The exported `gin.RegexExtractInt`"},
