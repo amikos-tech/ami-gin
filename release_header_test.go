@@ -771,7 +771,8 @@ func validateV170Rules(rendered string) error {
 			name:  "lowering query-value warning",
 			match: func(line string) bool { return strings.HasPrefix(line, "- Lowering companions:") },
 			conditions: []string{
-				"`strings.ToLower`",
+				"Lowering companions: on Go 1.27, a query value",
+				"`strings.ToLower` can miss a match",
 				"`Normalized`",
 				"`gin.ToLower`, `gin.EmailDomain` and `gin.URLHost`",
 			},
@@ -781,6 +782,7 @@ func validateV170Rules(rendered string) error {
 			match: func(line string) bool { return strings.HasPrefix(line, "- Regex companions:") },
 			conditions: []string{
 				"`gin.RegexExtract(p, g)(raw)`",
+				"on another Go version can differ from the index",
 				"`As`",
 				"`Normalized`",
 			},
@@ -846,6 +848,11 @@ func TestReleaseHeaderV170RulesRejectWrongAdvice(t *testing.T) {
 		{"`trigram_unicode_version`", "`trigram_version`"},
 		{"`ToLower`, `EmailDomain` and `URLHost`", "`ToLower` and `URLHost`"},
 		{"The stored function of a `RegexExtractInt` companion", "The exported `gin.RegexExtractInt`"},
+		{"can miss a match", "cannot miss a match"},
+		{"on Go 1.27, a query value", "on Go 1.26, a query value"},
+		{"on Go 1.27, a query value", "a query value"},
+		{"can differ from the index", "cannot differ from the index"},
+		{"can differ from the index", "matches the index"},
 	}
 	for _, mutation := range mutations {
 		t.Run(mutation.old, func(t *testing.T) {
