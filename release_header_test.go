@@ -552,7 +552,7 @@ var (
 )
 
 const (
-	// Verbatim text of the #115 and #111 comments of issue #117 (D3), with a bullet marker.
+	// Verbatim text of the #115 and #111 comments of issue #117, with a bullet marker.
 	releaseD3RegexCompanions = "- On upgraded readers, legacy regex companions without frozen metadata stop pruning when their patterns are classified as potentially Unicode-sensitive. This includes Unicode classes, some non-ASCII case-insensitive patterns, and conservatively classified explicit ranges. Other companions retain pruning. Rebuild affected indexes from source data to restore pruning."
 	releaseD3TrigramMinLen   = "- `GINConfig.TrigramMinLength` above 3 no longer loses matches: new builds clamp it to 3. Indexes built earlier with a value above 3 can hide matches, so upgraded readers return every row group for `Contains` and `Regex` on those indexes until they are rebuilt. `Encode` returns an error for such an index if its config is nil or stores a `TrigramMinLength` at or below that trigram index's N. Upgrade readers or rebuild the affected indexes: older readers still lose matches on them."
 )
@@ -644,7 +644,7 @@ func TestReleaseHeaderRendersPerTag(t *testing.T) {
 			t.Errorf("unexpected start: %q", rendered)
 		}
 
-		// D2: the #102 boundary and the rebuild advisory.
+		// The #102 boundary and the rebuild advisory.
 		requireContainsAll(t, rendered, []string{
 			"Reader-version boundary:",
 			"`trigram_unicode_version`",
@@ -658,10 +658,10 @@ func TestReleaseHeaderRendersPerTag(t *testing.T) {
 			"built with Go 1.21-1.26 are not affected",
 		})
 
-		// D3: the #115 and #111 paragraphs, word for word.
+		// The #115 and #111 paragraphs, word for word.
 		requireContainsAll(t, rendered, []string{releaseD3RegexCompanions, releaseD3TrigramMinLen})
 
-		// D4: the #113 rules and the two query-value warnings.
+		// The #113 rules and the two query-value warnings.
 		requireContainsAll(t, rendered, []string{
 			"Rollout order: upgrade every reader before a writer builds new indexes",
 			"`+5`, `1e3`, `0x1p4`, `1_000`, `Inf` and `NaN` now return `ok=false`",
@@ -685,7 +685,7 @@ func TestReleaseHeaderRendersPerTag(t *testing.T) {
 			}
 		}
 
-		// D5: SIMD sentence and CHANGELOG pointer under the rendered tag.
+		// SIMD sentence and CHANGELOG pointer under the rendered tag.
 		requireContainsAll(t, rendered, append([]string{
 			releaseBlobBase + releaseTagV170 + "/docs/simd-deployment.md",
 			releaseBlobBase + releaseTagV170 + "/CHANGELOG.md",
@@ -715,7 +715,7 @@ func TestReleaseHeaderExactLegacyRenders(t *testing.T) {
 
 // validateV170Rules checks that each upgrade rule keeps all of its conditions on one line,
 // so a wrong rule cannot pass because its words appear elsewhere. The conditions come from
-// the CHANGELOG "Unreleased" bullets and from D2 and D4 of the quick task context.
+// the CHANGELOG bullets of #102, #111, #113 and #115 and from the rebuild advisory of #112.
 func validateV170Rules(rendered string) error {
 	rules := []struct {
 		name       string
