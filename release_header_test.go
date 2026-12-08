@@ -689,6 +689,7 @@ func validateV170Rules(rendered string) error {
 				"without the new `number_parser` marker",
 				"returns all row groups",
 				"until you rebuild the index from source data",
+				"Predicates on other paths still prune",
 			},
 		},
 		{
@@ -778,6 +779,8 @@ func TestReleaseHeaderV170RulesRejectWrongAdvice(t *testing.T) {
 		{"returns all row groups (degrade", "keeps pruning (degrade"},
 		{"until you rebuild the index from source data", "until you upgrade"},
 		{"still prune the", "no longer prune the"},
+		{"without the new `number_parser` marker ", ""},
+		{"Predicates on other paths still prune.", "Predicates on other paths do not prune."},
 		{"another Go version can differ from the index. Use `Normalized`.", "another Go version can differ from the index."},
 		{"`trigram_unicode_version`", "`trigram_version`"},
 		{"`ToLower`, `EmailDomain` and `URLHost`", "`ToLower` and `URLHost`"},
