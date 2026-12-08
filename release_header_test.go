@@ -674,7 +674,7 @@ func validateV170Rules(rendered string) error {
 			match: func(line string) bool { return strings.HasPrefix(line, "- Rebuild advisory:") },
 			conditions: []string{
 				"Rebuild advisory: rebuild indexes that ami-gin v1.6.0 or older built with a binary compiled by Go 1.27 or newer, if the data can hold " + textUnicode1617,
-				"from the source JSON or Parquet",
+				"(`gin-index build` or `BuildFromParquet`, from the source JSON or Parquet)",
 				"There is no in-place migration",
 				textNoDetectTool,
 				"Migration tooling is tracked in #112",
@@ -779,6 +779,7 @@ func TestReleaseHeaderV170RulesRejectWrongAdvice(t *testing.T) {
 		{"returns all row groups (degrade", "keeps pruning (degrade"},
 		{"until you rebuild the index from source data", "until you upgrade"},
 		{"still prune the", "no longer prune the"},
+		{"`gin-index build` or `BuildFromParquet`", "the build tool"},
 		{"without the new `number_parser` marker ", ""},
 		{"Predicates on other paths still prune.", "Predicates on other paths do not prune."},
 		{"another Go version can differ from the index. Use `Normalized`.", "another Go version can differ from the index."},
