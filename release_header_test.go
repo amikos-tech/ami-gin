@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"text/template"
 
 	"github.com/pkg/errors"
 )
@@ -421,5 +422,333 @@ func TestReleaseHeaderBranchOrder(t *testing.T) {
 	want := []string{`eq .Tag "v0.1.0"`, `eq .Tag "v0.2.0"`, releaseHeaderV170Condition, ""}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("branch conditions = %q, want %q", got, want)
+	}
+}
+
+const (
+	releaseTagV010 = "v0.1.0"
+	releaseTagV020 = "v0.2.0"
+	releaseTagV160 = "v1.6.0"
+	releaseTagV170 = "v1.7.0"
+	releaseTagV180 = "v1.8.0"
+
+	releaseBlobBase = "https://github.com/amikos-tech/ami-gin/blob/"
+)
+
+var (
+	releaseHeaderTags        = []string{releaseTagV010, releaseTagV020, releaseTagV160, releaseTagV170, releaseTagV180}
+	releaseHeaderGenericTags = []string{releaseTagV160, releaseTagV180}
+	releaseSIMDPhrases       = []string{"optional SIMD parser", "opt-in build tag", "native dependency"}
+
+	// releaseV170OnlyMarkers must not appear in the notes of any other tag.
+	releaseV170OnlyMarkers = []string{
+		"Reader-version boundary",
+		"Rebuild advisory",
+		"legacy_number_parser",
+		"TrigramMinLength",
+		"Rollout order",
+		"`strings.ToLower`",
+	}
+)
+
+const (
+	// Verbatim text of the #115 and #111 comments of issue #117 (D3), with a bullet marker.
+	releaseD3RegexCompanions = "- On upgraded readers, legacy regex companions without frozen metadata stop pruning when their patterns are classified as potentially Unicode-sensitive. This includes Unicode classes, some non-ASCII case-insensitive patterns, and conservatively classified explicit ranges. Other companions retain pruning. Rebuild affected indexes from source data to restore pruning."
+	releaseD3TrigramMinLen   = "- `GINConfig.TrigramMinLength` above 3 no longer loses matches: new builds clamp it to 3. Indexes built earlier with a value above 3 can hide matches, so upgraded readers return every row group for `Contains` and `Regex` on those indexes until they are rebuilt. `Encode` returns an error for such an index if its config is nil or stores a `TrigramMinLength` at or below that trigram index's N. Upgrade readers or rebuild the affected indexes: older readers still lose matches on them."
+)
+
+func renderReleaseHeader(t *testing.T, tag string) string {
+	t.Helper()
+	header, err := extractReleaseHeader(string(readTestFile(t, filepath.Join(repositoryRoot(t), ".goreleaser.yml"))))
+	if err != nil {
+		t.Fatalf("extractReleaseHeader: %v", err)
+	}
+	tmpl, err := template.New("header").Option("missingkey=error").Parse(header)
+	if err != nil {
+		t.Fatalf("parse release header: %v", err)
+	}
+	var out strings.Builder
+	if err := tmpl.Execute(&out, map[string]string{"Tag": tag}); err != nil {
+		t.Fatalf("render release header for %s: %v", tag, err)
+	}
+	return out.String()
+}
+
+// genericReleaseHeader is the text of the generic branch for a tag: the two old lines, unchanged,
+// and the CHANGELOG pointer.
+func genericReleaseHeader(tag string) string {
+	return "GIN Index " + tag + " release.\n\n" +
+		"This release continues the library-first module surface and the current adopter guidance. " +
+		"The optional SIMD parser requires an opt-in build tag and a native dependency; see " +
+		releaseBlobBase + tag + "/docs/simd-deployment.md for loading and ownership guidance. " +
+		"See README for installation, examples, and known limitations.\n\n" +
+		"For upgrade notes, see " + releaseBlobBase + tag + "/CHANGELOG.md.\n"
+}
+
+func requireContainsAll(t *testing.T, rendered string, wants []string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(rendered, want) {
+			t.Errorf("rendered header is missing %q", want)
+		}
+	}
+}
+
+func requireContainsNone(t *testing.T, rendered string, unwanted []string) {
+	t.Helper()
+	for _, bad := range unwanted {
+		if strings.Contains(rendered, bad) {
+			t.Errorf("rendered header must not contain %q", bad)
+		}
+	}
+}
+
+func TestReleaseHeaderRendersPerTag(t *testing.T) {
+	t.Run(releaseTagV010, func(t *testing.T) {
+		rendered := renderReleaseHeader(t, releaseTagV010)
+		if !strings.HasPrefix(rendered, "First public open-source release of GIN Index.\n") {
+			t.Errorf("unexpected start: %q", rendered)
+		}
+		requireContainsNone(t, rendered, releaseV170OnlyMarkers)
+	})
+
+	t.Run(releaseTagV020, func(t *testing.T) {
+		rendered := renderReleaseHeader(t, releaseTagV020)
+		if !strings.HasPrefix(rendered, "First feature release since the public OSS launch.\n") {
+			t.Errorf("unexpected start: %q", rendered)
+		}
+		requireContainsNone(t, rendered, releaseV170OnlyMarkers)
+	})
+
+	for _, tag := range releaseHeaderGenericTags {
+		t.Run(tag, func(t *testing.T) {
+			rendered := renderReleaseHeader(t, tag)
+			prefix := "GIN Index " + tag + " release.\n\nThis release continues the library-first module surface and the current adopter guidance."
+			if !strings.HasPrefix(rendered, prefix) {
+				t.Errorf("unexpected start: %q", rendered)
+			}
+			requireContainsAll(t, rendered, append([]string{releaseBlobBase + tag + "/docs/simd-deployment.md"}, releaseSIMDPhrases...))
+			if !strings.HasSuffix(rendered, "For upgrade notes, see "+releaseBlobBase+tag+"/CHANGELOG.md.\n") {
+				t.Errorf("generic notes must end with the CHANGELOG pointer: %q", rendered)
+			}
+			requireContainsNone(t, rendered, releaseV170OnlyMarkers)
+			if want := genericReleaseHeader(tag); rendered != want {
+				t.Errorf("generic notes = %q, want %q", rendered, want)
+			}
+		})
+	}
+
+	t.Run(releaseTagV170, func(t *testing.T) {
+		rendered := renderReleaseHeader(t, releaseTagV170)
+		if !strings.HasPrefix(rendered, "GIN Index v1.7.0 release.\n") {
+			t.Errorf("unexpected start: %q", rendered)
+		}
+
+		// D2: the #102 boundary and the rebuild advisory.
+		requireContainsAll(t, rendered, []string{
+			"Reader-version boundary:",
+			"`trigram_unicode_version`",
+			"`ToLower`, `EmailDomain` and `URLHost`",
+			"Upgrade all readers to this release before any writer records a new token.",
+			"Rebuild advisory:",
+			"Go 1.27 or newer",
+			"Unicode 16 or 17 characters",
+			"no tool that detects affected indexes",
+			"tracked in #112",
+			"built with Go 1.21-1.26 are not affected",
+		})
+
+		// D3: the #115 and #111 paragraphs, word for word.
+		requireContainsAll(t, rendered, []string{releaseD3RegexCompanions, releaseD3TrigramMinLen})
+
+		// D4: the #113 rules and the two query-value warnings.
+		requireContainsAll(t, rendered, []string{
+			"Rollout order: upgrade every reader before a writer builds new indexes",
+			"`+5`, `1e3`, `0x1p4`, `1_000`, `Inf` and `NaN` now return `ok=false`",
+			"overflows float64 now returns `ok=false`",
+			"`FailureMode`",
+			"correctly rounded value",
+			"`number_parser`",
+			"`legacy_number_parser`",
+			"`strings.ToLower`",
+			"`gin.ToLower`, `gin.EmailDomain` and `gin.URLHost`",
+			"`gin.RegexExtract(p, g)(raw)`",
+			"Use `Normalized`",
+			"does not fix a value that the caller prepared",
+		})
+		requireContainsNone(t, rendered, []string{"exported `gin.RegexExtractInt` now rejects"})
+		for _, line := range strings.Split(rendered, "\n") {
+			for _, sentence := range strings.Split(line, ". ") {
+				if strings.Contains(sentence, "exported") && strings.Contains(sentence, "overflow") {
+					t.Errorf("a sentence pairs exported with overflow: %q", sentence)
+				}
+			}
+		}
+
+		// D5: SIMD sentence and CHANGELOG pointer under the rendered tag.
+		requireContainsAll(t, rendered, append([]string{
+			releaseBlobBase + releaseTagV170 + "/docs/simd-deployment.md",
+			releaseBlobBase + releaseTagV170 + "/CHANGELOG.md",
+		}, releaseSIMDPhrases...))
+
+		requireContainsNone(t, rendered, []string{"[D3", "In the file", "BEGIN FILE TEXT", "END FILE TEXT"})
+	})
+}
+
+func TestReleaseHeaderExactLegacyRenders(t *testing.T) {
+	// Copied from .goreleaser.yml at main, before the v1.7.0 branch existed.
+	wants := map[string]string{
+		releaseTagV010: "First public open-source release of GIN Index.\n\nThis `v0.1.0` cut publishes the library-first module surface and the current adopter guidance. See README for installation, examples, and the current known limitations.\n",
+		releaseTagV020: "First feature release since the public OSS launch.\n\nHighlights:\n- Adaptive high-cardinality indexing keeps exact pruning for hot values while compacting the long tail.\n- Derived representations add companion transformer-backed query aliases via `gin.As(alias, value)`.\n- Indexes built by `v0.1.0` must be rebuilt; `Decode()` now expects wire format `v8`.\n",
+	}
+	for tag, want := range wants {
+		if got := renderReleaseHeader(t, tag); got != want {
+			t.Errorf("render for %s = %q, want %q", tag, got, want)
+		}
+	}
+
+	wantGeneric := "GIN Index v1.6.0 release.\n\nThis release continues the library-first module surface and the current adopter guidance. The optional SIMD parser requires an opt-in build tag and a native dependency; see https://github.com/amikos-tech/ami-gin/blob/v1.6.0/docs/simd-deployment.md for loading and ownership guidance. See README for installation, examples, and known limitations.\n\nFor upgrade notes, see https://github.com/amikos-tech/ami-gin/blob/v1.6.0/CHANGELOG.md.\n"
+	if got := renderReleaseHeader(t, releaseTagV160); got != wantGeneric {
+		t.Errorf("render for %s = %q, want %q", releaseTagV160, got, wantGeneric)
+	}
+}
+
+// validateV170Rules checks that each upgrade rule keeps all of its conditions on one line,
+// so a wrong rule cannot pass because its words appear elsewhere. The conditions come from
+// the CHANGELOG "Unreleased" bullets and from D2 and D4 of the quick task context.
+func validateV170Rules(rendered string) error {
+	rules := []struct {
+		name       string
+		match      func(line string) bool
+		conditions []string
+	}{
+		{
+			name:  "rebuild advisory",
+			match: func(line string) bool { return strings.HasPrefix(line, "- Rebuild advisory:") },
+			conditions: []string{
+				"rebuild indexes",
+				"ami-gin v1.6.0 or older",
+				"binary compiled by Go 1.27 or newer",
+				"Unicode 16 or 17 characters",
+				"from the source JSON or Parquet",
+				"There is no in-place migration",
+				"no tool that detects affected indexes",
+				"Migration tooling is tracked in #112",
+				"built with Go 1.21-1.26 are not affected",
+			},
+		},
+		{
+			name:  "legacy number parser",
+			match: func(line string) bool { return strings.Contains(line, "`legacy_number_parser`") },
+			conditions: []string{
+				"`RegexExtractInt`",
+				"without the new `number_parser` marker",
+				"returns all row groups",
+				"until you rebuild the index from source data",
+			},
+		},
+		{
+			name:  "reader-version boundary",
+			match: func(line string) bool { return strings.HasPrefix(line, "- Reader-version boundary:") },
+			conditions: []string{
+				"v1.6.0 readers",
+				"still prune",
+				"Upgrade all readers to this release before any writer records a new token",
+			},
+		},
+	}
+
+	lines := strings.Split(rendered, "\n")
+	for _, rule := range rules {
+		var found []string
+		for _, line := range lines {
+			if rule.match(line) {
+				found = append(found, line)
+			}
+		}
+		if len(found) != 1 {
+			return errors.Errorf("%s: want exactly one line, found %d", rule.name, len(found))
+		}
+		for _, condition := range rule.conditions {
+			if !strings.Contains(found[0], condition) {
+				return errors.Errorf("%s: line is missing %q", rule.name, condition)
+			}
+		}
+	}
+	return nil
+}
+
+func TestReleaseHeaderV170RulesRejectWrongAdvice(t *testing.T) {
+	rendered := renderReleaseHeader(t, releaseTagV170)
+	if err := validateV170Rules(rendered); err != nil {
+		t.Fatalf("validateV170Rules on the real render: %v", err)
+	}
+
+	mutations := []struct{ old, replacement string }{
+		{"ami-gin v1.6.0 or older", "this release"},
+		{"Go 1.27 or newer", "Go 1.26"},
+		{"Unicode 16 or 17 characters", "ASCII characters"},
+		{"There is no in-place migration", "There is an in-place migration"},
+		{"no tool that detects affected indexes", "a tool that detects affected indexes"},
+		{"Migration tooling is tracked in #112", "Migration tooling is done"},
+		{"returns all row groups (degrade", "keeps pruning (degrade"},
+		{"until you rebuild the index from source data", "until you upgrade"},
+		{"still prune the", "no longer prune the"},
+	}
+	for _, mutation := range mutations {
+		t.Run(mutation.old, func(t *testing.T) {
+			if !strings.Contains(rendered, mutation.old) {
+				t.Fatalf("mutation target %q is not in the render", mutation.old)
+			}
+			mutated := strings.Replace(rendered, mutation.old, mutation.replacement, 1)
+			if err := validateV170Rules(mutated); err == nil {
+				t.Fatalf("validateV170Rules accepted %q -> %q", mutation.old, mutation.replacement)
+			}
+		})
+	}
+}
+
+func TestReleaseHeaderMarkdownShape(t *testing.T) {
+	for _, tag := range releaseHeaderTags {
+		t.Run(tag, func(t *testing.T) {
+			rendered := renderReleaseHeader(t, tag)
+			if strings.Contains(rendered, "{{") || strings.Contains(rendered, "}}") {
+				t.Error("rendered header holds a template marker")
+			}
+			if strings.HasPrefix(rendered, "\n") {
+				t.Error("rendered header starts with a newline")
+			}
+			if strings.Contains(rendered, "\n\n\n") {
+				t.Error("rendered header holds three newlines in a row")
+			}
+			if !strings.HasSuffix(rendered, "\n") || strings.HasSuffix(rendered, "\n\n") {
+				t.Error("rendered header must end with exactly one newline")
+			}
+			lines := strings.Split(strings.TrimSuffix(rendered, "\n"), "\n")
+			for i, line := range lines {
+				if strings.TrimRight(line, " \t") != line {
+					t.Errorf("line %d has trailing whitespace: %q", i+1, line)
+				}
+			}
+
+			// Old tags keep their text, so the bullet rule applies to the newer ones only.
+			if tag == releaseTagV010 || tag == releaseTagV020 {
+				return
+			}
+			isBullet := func(line string) bool { return strings.HasPrefix(line, "- ") }
+			for i, line := range lines {
+				if !isBullet(line) {
+					continue
+				}
+				if i == 0 || (!isBullet(lines[i-1]) && lines[i-1] != "") {
+					t.Errorf("line %d: the line before a bullet list must be empty", i+1)
+				}
+				if i+1 >= len(lines) {
+					t.Errorf("line %d: a bullet list must not end the notes", i+1)
+				} else if !isBullet(lines[i+1]) && lines[i+1] != "" {
+					t.Errorf("line %d: the line after a bullet list must be empty", i+1)
+				}
+			}
+		})
 	}
 }
