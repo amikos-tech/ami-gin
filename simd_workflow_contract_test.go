@@ -282,19 +282,10 @@ func TestSIMDWorkflowContract(t *testing.T) {
 				t.Errorf("tagged golangci-lint step with: input %q is not allowed (only version, args and skip-cache)", key)
 			}
 		}
-		argsLines := func(step string) []string {
-			var args []string
-			for _, line := range strings.Split(step, "\n") {
-				if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, "args:") {
-					args = append(args, trimmed)
-				}
-			}
-			return args
-		}
-		if got, want := argsLines(untagged), []string{"args: --config=.golangci.yml"}; !reflect.DeepEqual(got, want) {
+		if got, want := keyLines(untagged, "args"), []string{"args: --config=.golangci.yml"}; !reflect.DeepEqual(got, want) {
 			t.Errorf("untagged golangci-lint step args = %q, want %q", got, want)
 		}
-		if got, want := argsLines(tagged), []string{"args: --config=.golangci.yml --build-tags simdjson"}; !reflect.DeepEqual(got, want) {
+		if got, want := keyLines(tagged, "args"), []string{"args: --config=.golangci.yml --build-tags simdjson"}; !reflect.DeepEqual(got, want) {
 			t.Errorf("tagged golangci-lint step args = %q, want %q", got, want)
 		}
 		if strings.Contains(lintJob, "continue-on-error") {
