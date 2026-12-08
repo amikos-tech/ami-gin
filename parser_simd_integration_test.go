@@ -141,11 +141,14 @@ func newTestSIMDParser(tb testing.TB) CloseableParser {
 		runtime.GOOS,
 		runtime.GOARCH,
 		os.Getenv(simdRequiredEnv) == "1",
-		func() (CloseableParser, error) {
+		func() (CloseableParser, error) { //nolint:gocritic // TestSIMDConstructorCallPolicy needs exactly one direct NewSIMDParser() call here
 			return NewSIMDParser()
 		},
 	)
 }
+
+// simdTestNumericPath is the path the numeric-layer ingest errors report.
+const simdTestNumericPath = "$.n"
 
 type simdConstructorCall struct {
 	file      string
@@ -585,7 +588,7 @@ func TestSIMDParserNativeNumericFailuresUseNumericPolicy(t *testing.T) {
 				if !stderrors.As(addErr, &ingestErr) {
 					t.Fatalf("AddDocument error = %v, want *IngestError", addErr)
 				}
-				if ingestErr.Layer() != IngestLayerNumeric || ingestErr.Path() != "$.n" {
+				if ingestErr.Layer() != IngestLayerNumeric || ingestErr.Path() != simdTestNumericPath {
 					t.Fatalf(
 						"IngestError = (layer=%q, path=%q), want (numeric, $.n)",
 						ingestErr.Layer(),
@@ -634,7 +637,7 @@ func TestSIMDParserNativeNumericFailuresUseNumericPolicy(t *testing.T) {
 				if !stderrors.As(addErr, &ingestErr) {
 					t.Fatalf("AddDocument error = %v, want *IngestError", addErr)
 				}
-				if ingestErr.Layer() != IngestLayerNumeric || ingestErr.Path() != "$.n" {
+				if ingestErr.Layer() != IngestLayerNumeric || ingestErr.Path() != simdTestNumericPath {
 					t.Fatalf(
 						"IngestError = (layer=%q, path=%q), want (numeric, $.n)",
 						ingestErr.Layer(),

@@ -87,10 +87,10 @@ func routeSIMDWellFormedFallback(
 
 	value, err := decodeAny(decoder)
 	if err != nil {
-		return nil, false
+		return nil, false //nolint:nilerr // by design: a decode error means not routed; the caller returns the native parse error
 	}
 	if err := ensureDecoderEOF(decoder); err != nil {
-		return nil, false
+		return nil, false //nolint:nilerr // by design: a decode error means not routed; the caller returns the native parse error
 	}
 	if reachesSIMDNestingDepthLimit(value, 0) {
 		return nil, false
