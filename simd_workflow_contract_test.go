@@ -231,12 +231,55 @@ func TestSIMDWorkflowContract(t *testing.T) {
 		}
 
 		tagged := workflowStepSection(t, lintJob, "Run golangci-lint (simdjson tag)")
-		for _, anchor := range []string{
-			"uses: golangci/golangci-lint-action@v9",
-			"version: v2.11.4",
+		untagged := workflowStepSection(t, lintJob, "Run golangci-lint")
+		keyLines := func(step, key string) []string {
+			var found []string
+			for _, line := range strings.Split(step, "\n") {
+				if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, key+":") {
+					found = append(found, trimmed)
+				}
+			}
+			return found
+		}
+		for _, want := range []struct{ key, line string }{
+			{"uses", "uses: golangci/golangci-lint-action@v9"},
+			{"version", "version: v2.11.4"},
 		} {
-			if !strings.Contains(tagged, anchor) {
-				t.Errorf("tagged golangci-lint step is missing %q:\n%s", anchor, tagged)
+			taggedLines, untaggedLines := keyLines(tagged, want.key), keyLines(untagged, want.key)
+			if !reflect.DeepEqual(taggedLines, []string{want.line}) {
+				t.Errorf("tagged golangci-lint step %s lines = %q, want exactly %q", want.key, taggedLines, want.line)
+			}
+			if !reflect.DeepEqual(taggedLines, untaggedLines) {
+				t.Errorf("golangci-lint steps drifted: tagged %s lines = %q, untagged = %q", want.key, taggedLines, untaggedLines)
+			}
+		}
+		for name, step := range map[string]string{"untagged": untagged, "tagged": tagged} {
+			if got := keyLines(step, "if"); len(got) != 0 {
+				t.Errorf("%s golangci-lint step must not have an if: line, got %q", name, got)
+			}
+		}
+		var withKeys []string
+		inWith := false
+		for _, line := range strings.Split(tagged, "\n") {
+			if line == "        with:" {
+				inWith = true
+				continue
+			}
+			if !inWith || strings.TrimSpace(line) == "" {
+				continue
+			}
+			if !strings.HasPrefix(line, "          ") {
+				inWith = false
+				continue
+			}
+			if key, _, ok := strings.Cut(strings.TrimSpace(line), ":"); ok && !strings.HasPrefix(line, "           ") {
+				withKeys = append(withKeys, key)
+			}
+		}
+		allowedWithKeys := map[string]bool{"version": true, "args": true, "skip-cache": true}
+		for _, key := range withKeys {
+			if !allowedWithKeys[key] {
+				t.Errorf("tagged golangci-lint step with: input %q is not allowed (only version, args and skip-cache)", key)
 			}
 		}
 		argsLines := func(step string) []string {
@@ -248,7 +291,6 @@ func TestSIMDWorkflowContract(t *testing.T) {
 			}
 			return args
 		}
-		untagged := workflowStepSection(t, lintJob, "Run golangci-lint")
 		if got, want := argsLines(untagged), []string{"args: --config=.golangci.yml"}; !reflect.DeepEqual(got, want) {
 			t.Errorf("untagged golangci-lint step args = %q, want %q", got, want)
 		}
