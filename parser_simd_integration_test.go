@@ -147,7 +147,8 @@ func newTestSIMDParser(tb testing.TB) CloseableParser {
 	)
 }
 
-// simdTestNumericPath is the path the numeric-layer ingest errors report.
+// simdTestNumericPath is the path of the {"n":...} fixtures in
+// TestSIMDParserNativeNumericFailuresUseNumericPolicy.
 const simdTestNumericPath = "$.n"
 
 type simdConstructorCall struct {
