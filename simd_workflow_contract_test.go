@@ -208,6 +208,88 @@ func TestSIMDWorkflowContract(t *testing.T) {
 			t.Error("Makefile help does not describe both security-scan call graphs")
 		}
 	})
+
+	t.Run("lint_simd_coverage", func(t *testing.T) {
+		lintJob := ciJobSection(t, workflow, "lint")
+		var stepNames []string
+		for _, line := range strings.Split(lintJob, "\n") {
+			if strings.HasPrefix(line, "      - name: ") {
+				stepNames = append(stepNames, strings.TrimPrefix(line, "      - name: "))
+			}
+		}
+		untaggedStep, taggedStep := -1, -1
+		for index, name := range stepNames {
+			switch name {
+			case "Run golangci-lint":
+				untaggedStep = index
+			case "Run golangci-lint (simdjson tag)":
+				taggedStep = index
+			}
+		}
+		if untaggedStep < 0 || taggedStep != untaggedStep+1 {
+			t.Errorf("lint job steps %q must have the tagged golangci-lint step directly after the untagged one", stepNames)
+		}
+
+		tagged := workflowStepSection(t, lintJob, "Run golangci-lint (simdjson tag)")
+		for _, anchor := range []string{
+			"uses: golangci/golangci-lint-action@v9",
+			"version: v2.11.4",
+		} {
+			if !strings.Contains(tagged, anchor) {
+				t.Errorf("tagged golangci-lint step is missing %q:\n%s", anchor, tagged)
+			}
+		}
+		hasTaggedArgs := false
+		for _, line := range strings.Split(tagged, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "args:") && strings.Contains(trimmed, "--build-tags simdjson") {
+				hasTaggedArgs = true
+			}
+		}
+		if !hasTaggedArgs {
+			t.Errorf("tagged golangci-lint step needs an args line with --build-tags simdjson:\n%s", tagged)
+		}
+		if strings.Contains(tagged, "continue-on-error") {
+			t.Errorf("tagged golangci-lint step must not set continue-on-error:\n%s", tagged)
+		}
+
+		makefile := string(readTestFile(t, filepath.Join(repositoryRoot(t), "Makefile")))
+		lines := strings.Split(makefile, "\n")
+		if !strings.Contains(makefile, "\n.PHONY: lint-simd\n") {
+			t.Error("Makefile is missing the .PHONY: lint-simd declaration")
+		}
+		lintRecipe, ok := makefileRecipe(lines, "lint: check-validator-markers check-notice-version check-simd-docs")
+		if !ok {
+			t.Error("Makefile lint target header must stay exactly `lint: check-validator-markers check-notice-version check-simd-docs`")
+		} else if want := []string{"\t$(GOLANGCI_LINT_CMD) run", "\t$(MAKE) lint-simd"}; !reflect.DeepEqual(lintRecipe, want) {
+			t.Errorf("Makefile lint recipe = %q, want %q", lintRecipe, want)
+		}
+		simdRecipe, ok := makefileRecipe(lines, "lint-simd:")
+		if !ok {
+			t.Error("Makefile is missing the lint-simd target")
+		} else if want := []string{"\t$(GOLANGCI_LINT_CMD) run --build-tags simdjson"}; !reflect.DeepEqual(simdRecipe, want) {
+			t.Errorf("Makefile lint-simd recipe = %q, want %q", simdRecipe, want)
+		}
+	})
+}
+
+// makefileRecipe returns the tab-indented lines that follow the exact header
+// line, up to the next line that does not start with a tab.
+func makefileRecipe(lines []string, header string) ([]string, bool) {
+	for index, line := range lines {
+		if line != header {
+			continue
+		}
+		var recipe []string
+		for _, next := range lines[index+1:] {
+			if !strings.HasPrefix(next, "\t") {
+				break
+			}
+			recipe = append(recipe, next)
+		}
+		return recipe, true
+	}
+	return nil, false
 }
 
 func workflowStepSection(t *testing.T, job, stepName string) string {

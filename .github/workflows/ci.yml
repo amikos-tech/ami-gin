@@ -82,6 +82,12 @@ jobs:
           version: v2.11.4
           args: --config=.golangci.yml
 
+      - name: Run golangci-lint (simdjson tag)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.11.4
+          args: --config=.golangci.yml --build-tags simdjson
+
   build:
     runs-on: ubuntu-latest
     steps:
