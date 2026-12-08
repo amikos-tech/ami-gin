@@ -24,8 +24,15 @@ var (
 )
 
 // extractReleaseHeader returns the text of the "  header: |" literal block with the
-// YAML rules a parser applies: the indent comes off, blank lines stay empty, and
-// trailing blank lines clip to one final newline.
+// YAML rules a parser applies: the 4-column indent comes off every line, a space-only
+// line keeps the spaces beyond the indent, and trailing empty lines clip to one final
+// newline.
+//
+// It returns an error when the key line is missing or appears more than once, when
+// the first content line is not indented by exactly 4 spaces, when a tab sits inside
+// the 4-column indent, when a space-only line before the first content line is deeper
+// than the indent, when a content line is indented by less than 4 spaces and is not
+// the next top-level or 2-space key or comment, and when the block holds no content.
 func extractReleaseHeader(goreleaser string) (string, error) {
 	lines := strings.Split(goreleaser, "\n")
 	start := -1
@@ -48,13 +55,21 @@ scan:
 	for i := start + 1; i < len(lines); i++ {
 		line := lines[i]
 		trimmed := strings.TrimLeft(line, " ")
-		if trimmed == "" {
-			block = append(block, "")
-			continue
-		}
 		indent := len(line) - len(trimmed)
 		if strings.TrimLeft(line, " \t") == "" {
-			return "", errors.Errorf("header line %d: blank line holds a tab", i+1)
+			// A space-only line: empty up to the indent, content beyond it.
+			if strings.Contains(line[:min(len(line), releaseHeaderIndent)], "\t") {
+				return "", errors.Errorf("header line %d: tab in indent", i+1)
+			}
+			if len(line) <= releaseHeaderIndent {
+				block = append(block, "")
+				continue
+			}
+			if !seenContent {
+				return "", errors.Errorf("header line %d: blank line before the first content line is deeper than the indent", i+1)
+			}
+			block = append(block, line[releaseHeaderIndent:])
+			continue
 		}
 		if !seenContent && indent != releaseHeaderIndent {
 			return "", errors.Errorf("header block indent must be %d spaces on its first line (line %d)", releaseHeaderIndent, i+1)
@@ -215,9 +230,24 @@ func TestExtractReleaseHeader(t *testing.T) {
 			want:  "a\n  b\n",
 		},
 		{
-			name:  "spaces on a blank line are dropped",
+			name:  "spaces beyond the indent on a blank line stay",
 			input: releaseHeaderYAML("    a\n        \n    b\n"),
-			want:  testBlockABlank,
+			want:  "a\n    \nb\n",
+		},
+		{
+			name:  "trailing space-only line deeper than the indent is content",
+			input: releaseHeaderYAML("    a\n        \n\n"),
+			want:  "a\n    \n",
+		},
+		{
+			name:  "tab after the indent on a blank line is content",
+			input: releaseHeaderYAML("    a\n    \t\n    b\n"),
+			want:  "a\n\t\nb\n",
+		},
+		{
+			name:  "trailing tab-only line after the indent is content",
+			input: releaseHeaderYAML("    a\n    \t\n"),
+			want:  "a\n\t\n",
 		},
 		{
 			name:  "short space-only line is a blank line",
@@ -257,7 +287,17 @@ func TestExtractReleaseHeader(t *testing.T) {
 		{
 			name:    "tab-only blank line",
 			input:   releaseHeaderYAML("    a\n\t\n    b\n"),
-			wantErr: "blank line holds a tab",
+			wantErr: "tab in indent",
+		},
+		{
+			name:    "tab inside the indent of a blank line",
+			input:   releaseHeaderYAML("    a\n  \t \n    b\n"),
+			wantErr: "tab in indent",
+		},
+		{
+			name:    "deep blank line before the first content line",
+			input:   releaseHeaderYAML("        \n    a\n"),
+			wantErr: "before the first content line",
 		},
 		{
 			name:    "under-indented prose at indent 3",
