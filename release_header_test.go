@@ -26,13 +26,13 @@ var (
 )
 
 // extractReleaseHeader returns the text of the "  header: |" literal block with the
-// YAML rules a parser applies: the 4-column indent comes off every line, a space-only
-// line keeps the spaces beyond the indent, and trailing empty lines clip to one final
-// newline.
+// YAML rules a parser applies: the 4-column indent comes off every line, a
+// whitespace-only line (spaces or tabs) keeps what follows the 4-column indent, and
+// trailing empty lines clip to one final newline.
 //
 // It returns an error when the key line is missing or appears more than once, when
 // the first content line is not indented by exactly 4 spaces, when a tab sits inside
-// the 4-column indent, when a space-only line before the first content line is deeper
+// the 4-column indent, when a whitespace-only line before the first content line is deeper
 // than the indent, when a content line is indented by less than 4 spaces and is not
 // the next top-level or 2-space key or comment, and when the block holds no content.
 func extractReleaseHeader(goreleaser string) (string, error) {
@@ -59,7 +59,8 @@ scan:
 		trimmed := strings.TrimLeft(line, " ")
 		indent := len(line) - len(trimmed)
 		if strings.TrimLeft(line, " \t") == "" {
-			// A space-only line: empty up to the indent, content beyond it.
+			// A whitespace-only line (spaces or tabs): empty up to the indent, and
+			// what follows the 4-column indent is content.
 			if strings.Contains(line[:min(len(line), releaseHeaderIndent)], "\t") {
 				return "", errors.Errorf("header line %d: tab in indent", i+1)
 			}
