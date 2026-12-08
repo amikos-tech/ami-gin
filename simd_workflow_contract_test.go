@@ -276,6 +276,14 @@ func TestSIMDWorkflowContract(t *testing.T) {
 		} else if want := []string{"\t$(GOLANGCI_LINT_CMD) run --build-tags simdjson"}; !reflect.DeepEqual(simdRecipe, want) {
 			t.Errorf("Makefile lint-simd recipe = %q, want %q", simdRecipe, want)
 		}
+		for _, help := range []string{
+			"\t@echo \"  lint      - Run validator marker checks and golangci-lint (untagged and --build-tags simdjson)\"",
+			"\t@echo \"  lint-simd - Run golangci-lint with --build-tags simdjson\"",
+		} {
+			if !strings.Contains(makefile, "\n"+help+"\n") {
+				t.Errorf("Makefile help is missing the exact line %q", help)
+			}
+		}
 	})
 }
 
