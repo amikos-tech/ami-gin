@@ -187,7 +187,7 @@ func TestExtractReleaseHeader(t *testing.T) {
 		{
 			name:  "strips indent and clips trailing blanks at the next key",
 			input: releaseHeaderYAML("    a\n\n    b\n\n\nchangelog:\n  sort: asc\n"),
-			want:  "a\n\nb\n",
+			want:  testBlockABlank,
 		},
 		{
 			name:  "block runs to end of file",
@@ -217,12 +217,12 @@ func TestExtractReleaseHeader(t *testing.T) {
 		{
 			name:  "spaces on a blank line are dropped",
 			input: releaseHeaderYAML("    a\n        \n    b\n"),
-			want:  "a\n\nb\n",
+			want:  testBlockABlank,
 		},
 		{
 			name:  "short space-only line is a blank line",
 			input: releaseHeaderYAML("    a\n  \n    b\n"),
-			want:  "a\n\nb\n",
+			want:  testBlockABlank,
 		},
 		{
 			name:  "tab after the indent is content",
@@ -237,12 +237,12 @@ func TestExtractReleaseHeader(t *testing.T) {
 		{
 			name:    "first line with 5 spaces",
 			input:   releaseHeaderYAML("     a\n    b\n"),
-			wantErr: "indent must be 4 spaces",
+			wantErr: testErrIndent,
 		},
 		{
 			name:    "first line with 3 spaces",
 			input:   releaseHeaderYAML("   a\n    b\n"),
-			wantErr: "indent must be 4 spaces",
+			wantErr: testErrIndent,
 		},
 		{
 			name:    "tab in the indent prefix",
@@ -262,27 +262,27 @@ func TestExtractReleaseHeader(t *testing.T) {
 		{
 			name:    "under-indented prose at indent 3",
 			input:   releaseHeaderYAML("    a\n   b\n"),
-			wantErr: "under-indented",
+			wantErr: testErrUnderIndented,
 		},
 		{
 			name:    "under-indented prose at indent 2 that is not a key",
 			input:   releaseHeaderYAML("    a\n  b c\n"),
-			wantErr: "under-indented",
+			wantErr: testErrUnderIndented,
 		},
 		{
 			name:    "list item at indent 2",
 			input:   releaseHeaderYAML("    a\n  - x\n"),
-			wantErr: "under-indented",
+			wantErr: testErrUnderIndented,
 		},
 		{
 			name:    "key-like line at indent 1",
 			input:   releaseHeaderYAML("    a\n b: 1\n"),
-			wantErr: "under-indented",
+			wantErr: testErrUnderIndented,
 		},
 		{
 			name:    "empty block",
 			input:   releaseHeaderYAML("changelog:\n  sort: asc\n"),
-			wantErr: "indent must be 4 spaces",
+			wantErr: testErrIndent,
 		},
 		{
 			name:    "block of blank lines only",
@@ -297,7 +297,7 @@ func TestExtractReleaseHeader(t *testing.T) {
 		{
 			name:    "header key twice",
 			input:   releaseHeaderYAML("    a\n") + releaseHeaderKeyLine + "\n    b\n",
-			wantErr: "more than once",
+			wantErr: testErrTwice,
 		},
 	}
 	for _, tt := range tests {
@@ -433,6 +433,13 @@ const (
 	releaseTagV180 = "v1.8.0"
 
 	releaseBlobBase = "https://github.com/amikos-tech/ami-gin/blob/"
+
+	testBlockABlank      = "a\n\nb\n"
+	testErrIndent        = "indent must be 4 spaces"
+	testErrUnderIndented = "under-indented"
+	testErrTwice         = "more than once"
+	textUnicode1617      = "Unicode 16 or 17 characters"
+	textNoDetectTool     = "no tool that detects affected indexes"
 )
 
 var (
@@ -552,8 +559,8 @@ func TestReleaseHeaderRendersPerTag(t *testing.T) {
 			"Upgrade all readers to this release before any writer records a new token.",
 			"Rebuild advisory:",
 			"Go 1.27 or newer",
-			"Unicode 16 or 17 characters",
-			"no tool that detects affected indexes",
+			textUnicode1617,
+			textNoDetectTool,
 			"tracked in #112",
 			"built with Go 1.21-1.26 are not affected",
 		})
@@ -629,10 +636,10 @@ func validateV170Rules(rendered string) error {
 				"rebuild indexes",
 				"ami-gin v1.6.0 or older",
 				"binary compiled by Go 1.27 or newer",
-				"Unicode 16 or 17 characters",
+				textUnicode1617,
 				"from the source JSON or Parquet",
 				"There is no in-place migration",
-				"no tool that detects affected indexes",
+				textNoDetectTool,
 				"Migration tooling is tracked in #112",
 				"built with Go 1.21-1.26 are not affected",
 			},
@@ -687,9 +694,9 @@ func TestReleaseHeaderV170RulesRejectWrongAdvice(t *testing.T) {
 	mutations := []struct{ old, replacement string }{
 		{"ami-gin v1.6.0 or older", "this release"},
 		{"Go 1.27 or newer", "Go 1.26"},
-		{"Unicode 16 or 17 characters", "ASCII characters"},
+		{textUnicode1617, "ASCII characters"},
 		{"There is no in-place migration", "There is an in-place migration"},
-		{"no tool that detects affected indexes", "a tool that detects affected indexes"},
+		{textNoDetectTool, "a tool that detects affected indexes"},
 		{"Migration tooling is tracked in #112", "Migration tooling is done"},
 		{"returns all row groups (degrade", "keeps pruning (degrade"},
 		{"until you rebuild the index from source data", "until you upgrade"},
