@@ -34,10 +34,13 @@ func WithPadding(pad string) NGramOption {
 }
 
 type TrigramIndex struct {
-	Trigrams  map[string]*RGSet
-	NumRGs    int
-	N         int
-	Padding   string
+	Trigrams map[string]*RGSet
+	NumRGs   int
+	N        int
+	Padding  string
+	// MinLength: Add skips a value with fewer characters than MinLength.
+	// A value above N is treated as N, because Search looks up N-character
+	// grams. A value at or below N keeps its behaviour (#132).
 	MinLength int
 	// unicodeToken is Decode's copy of GINIndex.trigramUnicodeToken, the
 	// table version Search must honour; "" means trigramUnicodeVersion. The
@@ -78,7 +81,8 @@ func MustNewTrigramIndex(numRGs int, opts ...NGramOption) *TrigramIndex {
 
 func (ti *TrigramIndex) Add(value string, rgID int) {
 	runes := trigramLowerRunes(value)
-	if len(runes) < ti.MinLength {
+	// Never skip a value that Search can look up (N or more characters) (#132).
+	if len(runes) < min(ti.MinLength, ti.N) {
 		return
 	}
 
