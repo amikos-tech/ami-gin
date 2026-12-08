@@ -590,9 +590,10 @@ func TestSIMDParserNativeNumericFailuresUseNumericPolicy(t *testing.T) {
 				}
 				if ingestErr.Layer() != IngestLayerNumeric || ingestErr.Path() != simdTestNumericPath {
 					t.Fatalf(
-						"IngestError = (layer=%q, path=%q), want (numeric, $.n)",
+						"IngestError = (layer=%q, path=%q), want (numeric, %s)",
 						ingestErr.Layer(),
 						ingestErr.Path(),
+						simdTestNumericPath,
 					)
 				}
 				requireTypedSinkUncommitted(t, builder, 0)
@@ -639,9 +640,10 @@ func TestSIMDParserNativeNumericFailuresUseNumericPolicy(t *testing.T) {
 				}
 				if ingestErr.Layer() != IngestLayerNumeric || ingestErr.Path() != simdTestNumericPath {
 					t.Fatalf(
-						"IngestError = (layer=%q, path=%q), want (numeric, $.n)",
+						"IngestError = (layer=%q, path=%q), want (numeric, %s)",
 						ingestErr.Layer(),
 						ingestErr.Path(),
+						simdTestNumericPath,
 					)
 				}
 				requireTypedSinkUncommitted(t, builder, 0)
