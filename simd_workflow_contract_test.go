@@ -239,18 +239,24 @@ func TestSIMDWorkflowContract(t *testing.T) {
 				t.Errorf("tagged golangci-lint step is missing %q:\n%s", anchor, tagged)
 			}
 		}
-		hasTaggedArgs := false
-		for _, line := range strings.Split(tagged, "\n") {
-			trimmed := strings.TrimSpace(line)
-			if strings.HasPrefix(trimmed, "args:") && strings.Contains(trimmed, "--build-tags simdjson") {
-				hasTaggedArgs = true
+		argsLines := func(step string) []string {
+			var args []string
+			for _, line := range strings.Split(step, "\n") {
+				if trimmed := strings.TrimSpace(line); strings.HasPrefix(trimmed, "args:") {
+					args = append(args, trimmed)
+				}
 			}
+			return args
 		}
-		if !hasTaggedArgs {
-			t.Errorf("tagged golangci-lint step needs an args line with --build-tags simdjson:\n%s", tagged)
+		untagged := workflowStepSection(t, lintJob, "Run golangci-lint")
+		if got, want := argsLines(untagged), []string{"args: --config=.golangci.yml"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("untagged golangci-lint step args = %q, want %q", got, want)
 		}
-		if strings.Contains(tagged, "continue-on-error") {
-			t.Errorf("tagged golangci-lint step must not set continue-on-error:\n%s", tagged)
+		if got, want := argsLines(tagged), []string{"args: --config=.golangci.yml --build-tags simdjson"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("tagged golangci-lint step args = %q, want %q", got, want)
+		}
+		if strings.Contains(lintJob, "continue-on-error") {
+			t.Errorf("lint job must not set continue-on-error:\n%s", lintJob)
 		}
 
 		makefile := string(readTestFile(t, filepath.Join(repositoryRoot(t), "Makefile")))
