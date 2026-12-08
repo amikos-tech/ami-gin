@@ -757,6 +757,7 @@ func validateV170Rules(rendered string) error {
 				"overflows float64 now returns `ok=false`",
 				"used to be rejected under `NumericFailureMode`",
 				"now falls under the companion's transformer `FailureMode`",
+				"in hard mode (the default) `AddDocument` fails, and in soft mode only that companion value is skipped",
 			},
 		},
 		{
@@ -866,6 +867,7 @@ func TestReleaseHeaderV170RulesRejectWrongAdvice(t *testing.T) {
 		{"can prune a matching row group", "is safe"},
 		{"can prune a matching row group", "cannot prune a matching row group"},
 		{"upgrade every reader before a writer", "upgrade a writer before every reader"},
+		{"in hard mode (the default) `AddDocument` fails, and in soft mode only that companion value is skipped", "in soft mode (the default) `AddDocument` fails, and in hard mode only that companion value is skipped"},
 	}
 	for _, mutation := range mutations {
 		t.Run(mutation.old, func(t *testing.T) {
