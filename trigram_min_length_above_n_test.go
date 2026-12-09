@@ -80,7 +80,8 @@ func TestTrigramIndexMinLengthClampUsesOwnN(t *testing.T) {
 						t.Errorf("grams differ from MinLength=N\n got: %v\nwant: %v", grams, refGrams)
 					}
 
-					// (b) Structural expectations independent of Add's rule.
+					// (b) Invariants, without the reference index: a value with
+					// N or more runes is in some gram; a shorter one is in none.
 					inGram := make(map[int]bool)
 					for gram, rgs := range grams {
 						for _, rg := range rgs {
