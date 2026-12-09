@@ -35,16 +35,8 @@ func tpadRequire(t *testing.T, ti *TrigramIndex, pattern string, want []int, lab
 	}
 }
 
-func tpadRequireContains(t *testing.T, ti *TrigramIndex, pattern string, rg int, label string) {
-	t.Helper()
-	if !slices.Contains(ti.Search(pattern).ToSlice(), rg) {
-		t.Errorf("%s: Search(%q) = %v, want it to contain row group %d",
-			label, pattern, ti.Search(pattern).ToSlice(), rg)
-	}
-}
-
 func TestTrigramPaddingIssueExample(t *testing.T) {
-	ti := tpadBuild(t, 3, "$", []string{"xabcx"})
+	ti := tpadBuild(t, 3, "$", []string{"xabcx", "zzzzz"})
 	tpadRequire(t, ti, "abc", []int{0}, "issue example")
 }
 
@@ -79,7 +71,13 @@ func TestTrigramPaddingSearchCollidingPadding(t *testing.T) {
 				string(runes[:n]), string(runes[len(runes)-n:]),
 				string(runes[1 : 1+n]), value,
 			} {
-				tpadRequireContains(t, ti, p, 0, fmt.Sprintf("N=%d pad=%q", n, padding))
+				want := []int{0}
+				// N=2, padding "ab": Add pads "zzzzzz" to "abzzzzzzab", so
+				// row group 1 also stores the gram "ab".
+				if n == 2 && padding == "ab" && p == "ab" {
+					want = []int{0, 1}
+				}
+				tpadRequire(t, ti, p, want, fmt.Sprintf("N=%d pad=%q", n, padding))
 			}
 		}
 	}
@@ -174,14 +172,17 @@ func tpadGuardIndex(t *testing.T) *TrigramIndex {
 
 func TestTrigramPaddingGuards(t *testing.T) {
 	tpadRequire(t, tpadGuardIndex(t), "zzz", []int{1}, "control")
+	tpadRequire(t, tpadGuardIndex(t), "qqq", []int{}, "control, absent gram")
 
 	unknown := tpadGuardIndex(t)
 	unknown.unicodeToken = "99.0.0"
 	tpadRequire(t, unknown, "zzz", []int{0, 1}, "unknown unicode token")
+	tpadRequire(t, unknown, "qqq", []int{0, 1}, "unknown unicode token, absent gram")
 
 	unsafe := tpadGuardIndex(t)
 	unsafe.minLengthUnsafe = true
 	tpadRequire(t, unsafe, "zzz", []int{0, 1}, "minLengthUnsafe")
+	tpadRequire(t, unsafe, "qqq", []int{0, 1}, "minLengthUnsafe, absent gram")
 }
 
 func TestTrigramPaddingShortCircuits(t *testing.T) {
@@ -218,10 +219,10 @@ func TestTrigramPaddingChangedAfterAdd(t *testing.T) {
 }
 
 func TestTrigramPaddingStoredGramCanMatchPattern(t *testing.T) {
-	ti := tpadBuild(t, 3, "$", []string{"abc"})
+	ti := tpadBuild(t, 3, "$", []string{"abc", "zzzzzz"})
 	rgs, ok := ti.Trigrams["$ab"]
 	if !ok || !rgs.IsSet(0) {
 		t.Fatalf("Trigrams[\"$ab\"] = %v, want row group 0 set", rgs)
 	}
-	tpadRequireContains(t, ti, "$ab", 0, "pattern equal to a padding gram")
+	tpadRequire(t, ti, "$ab", []int{0}, "pattern equal to a padding gram")
 }
