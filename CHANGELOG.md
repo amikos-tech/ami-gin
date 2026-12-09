@@ -40,12 +40,13 @@
   above N before that fix) still lacks grams and still needs the rebuild
   that the #132 entry describes. `Contains` and `Regex` on a padded index
   can return more row groups than before, never fewer matches: the old
-  whole-value pruning is gone, and `Add` still stores the padding grams.
-  `Encode` now returns an error for an N below 2 or above 255, and for a
-  padding or a stored gram longer than 255 bytes, because the file stores
-  each in one byte. Before, `Encode` returned no error and wrote a truncated
-  value: a file that `Decode` rejects, or that it reads as another N. The
-  wire format stays v11.
+  `Search` also required the padding grams at both ends of the pattern, and
+  that extra pruning is gone; `Add` still stores the padding grams. `Encode`
+  now returns an error for an N below 2 or above 255, and for a padding or a
+  stored gram longer than 255 bytes, because the file stores each in one
+  byte. Before, `Encode` returned no error and wrote a value that does not
+  fit the field: `Decode` rejects most such files, and it can read some as
+  another N, another padding or with no grams. The wire format stays v11.
 - `Decode` of a compressed index (`GINc`) no longer allocates a 64 MiB buffer
   for every index (#109). It sizes the first decompression buffer from the
   zstd frame header, so an index that decodes to 17 KB now allocates well
