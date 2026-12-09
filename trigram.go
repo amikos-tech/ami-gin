@@ -26,12 +26,13 @@ func WithN(n int) NGramOption {
 	}
 }
 
-// WithPadding sets the padding that Add puts around each value. Add stores
-// the padding grams for every value. Search adds no padding to the pattern, so
-// a substring pattern finds the row group of a value that contains it (#125).
-// A stored padding gram can still equal a pattern gram (padding "$", value
-// "abc" stores "$ab"); that only adds candidate row groups. A padding that
-// also occurs in the data or in patterns makes pruning weaker.
+// WithPadding sets the padding that Add puts on each side of a value, repeated
+// N-1 times. Add stores the padding grams for each value that it indexes.
+// Search adds no padding to the pattern, so a substring pattern finds the row
+// group of a value that contains it (#125). A stored padding gram can still
+// equal a pattern gram (padding "$", value "abc" stores "$ab"); that only
+// adds candidate row groups. A padding that also occurs in the data or in
+// patterns makes pruning weaker.
 func WithPadding(pad string) NGramOption {
 	return func(c *NGramConfig) error {
 		c.Padding = pad
@@ -43,12 +44,13 @@ type TrigramIndex struct {
 	Trigrams map[string]*RGSet
 	NumRGs   int
 	N        int
-	// Padding is put around each value by Add, which stores the padding grams.
-	// Search adds no padding to the pattern, so a substring pattern finds the
-	// row group of a value that contains it (#125). A stored padding gram can
-	// still equal a pattern gram (padding "$", value "abc" stores "$ab"); that
-	// only adds candidate row groups. A padding that also occurs in the data or
-	// in patterns makes pruning weaker.
+	// Padding is put on each side of each value that Add indexes, repeated
+	// N-1 times, and Add stores the padding grams. Search adds no padding to
+	// the pattern, so a substring pattern finds the row group of a value that
+	// contains it (#125). A stored padding gram can still equal a pattern gram
+	// (padding "$", value "abc" stores "$ab"); that only adds candidate row
+	// groups. A padding that also occurs in the data or in patterns makes
+	// pruning weaker.
 	Padding string
 	// MinLength is the character count below which Add skips a value. Add
 	// uses min(MinLength, N), because Search looks up N-character grams, so
@@ -152,8 +154,9 @@ func (ti *TrigramIndex) Search(pattern string) *RGSet {
 	return result
 }
 
-// generateNGrams returns the grams that Add stores for a value: the padded
-// text when Padding is set.
+// generateNGrams returns the grams that Add stores for a value: the grams of
+// the value with Padding repeated N-1 times on each side, or of the value
+// alone when Padding is empty.
 func (ti *TrigramIndex) generateNGrams(runes []rune) []string {
 	text := runes
 	if ti.Padding != "" {
@@ -167,7 +170,7 @@ func (ti *TrigramIndex) generateNGrams(runes []rune) []string {
 }
 
 // ngramsOf returns the distinct N-rune windows of text, in order, without
-// whitespace-only and punctuation-only grams.
+// grams that hold only whitespace, or only punctuation and symbol characters.
 func (ti *TrigramIndex) ngramsOf(text []rune) []string {
 	if len(text) < ti.N {
 		return nil

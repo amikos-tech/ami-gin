@@ -2026,11 +2026,11 @@ func validateTrigramMinLengthGuards(idx *GINIndex) error {
 
 // validateTrigramWireLimits refuses a TrigramIndex that writeTrigramIndexes
 // cannot write. That function writes N, the padding length and each gram
-// length in one byte, so a larger value (or an N below 2, which Decode
-// rejects or reads as another N) would be truncated silently (#125). It
-// visits paths in sorted order and reports the smallest oversized gram in
-// byte order, so the error is the same on every run. It names lengths, never
-// gram text.
+// length in one byte, so a value above 255 or a negative N would wrap
+// silently (#125). It also refuses an N of 0 or 1, which fits in the byte but
+// which Decode rejects. It visits paths in sorted order and reports the
+// smallest oversized gram in byte order, so the error is the same on every
+// run. It names lengths, never gram text.
 func validateTrigramWireLimits(idx *GINIndex) error {
 	const maxWire = 255
 	for _, pathID := range sortedPathIDs(idx.TrigramIndexes) {
