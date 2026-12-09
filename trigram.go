@@ -26,6 +26,13 @@ func WithN(n int) NGramOption {
 	}
 }
 
+// WithPadding sets the padding that Add puts on each side of a value, repeated
+// N-1 times. Add stores the padding grams for each value that it indexes.
+// Search adds no padding to the pattern, so a substring pattern finds the row
+// group of a value that contains it (#125). A stored padding gram can still
+// equal a pattern gram (padding "$", value "abc" stores "$ab"); that only
+// adds candidate row groups. A padding that also occurs in the data or in
+// patterns makes pruning weaker.
 func WithPadding(pad string) NGramOption {
 	return func(c *NGramConfig) error {
 		c.Padding = pad
@@ -37,7 +44,14 @@ type TrigramIndex struct {
 	Trigrams map[string]*RGSet
 	NumRGs   int
 	N        int
-	Padding  string
+	// Padding is put on each side of each value that Add indexes, repeated
+	// N-1 times, and Add stores the padding grams. Search adds no padding to
+	// the pattern, so a substring pattern finds the row group of a value that
+	// contains it (#125). A stored padding gram can still equal a pattern gram
+	// (padding "$", value "abc" stores "$ab"); that only adds candidate row
+	// groups. A padding that also occurs in the data or in patterns makes
+	// pruning weaker.
+	Padding string
 	// MinLength is the character count below which Add skips a value. Add
 	// uses min(MinLength, N), because Search looks up N-character grams, so
 	// a MinLength above N is treated as N and a MinLength at or below N
@@ -98,6 +112,10 @@ func (ti *TrigramIndex) Add(value string, rgID int) {
 	}
 }
 
+// Search returns the row groups that may hold pattern. It looks up the grams
+// of the pattern itself and adds no padding: every gram that Search looks up
+// for a substring of a stored value is an interior gram that Add stored (both
+// use ngramsOf), while padded pattern grams need not be stored (#125).
 func (ti *TrigramIndex) Search(pattern string) *RGSet {
 	// Grams written with unknown tables cannot be matched safely.
 	if !trigramUnicodeTokenSupported(ti.unicodeToken) {
@@ -112,7 +130,7 @@ func (ti *TrigramIndex) Search(pattern string) *RGSet {
 		return AllRGs(ti.NumRGs)
 	}
 
-	ngrams := ti.generateNGrams(runes)
+	ngrams := ti.ngramsOf(runes)
 	if len(ngrams) == 0 {
 		return AllRGs(ti.NumRGs)
 	}
@@ -136,6 +154,9 @@ func (ti *TrigramIndex) Search(pattern string) *RGSet {
 	return result
 }
 
+// generateNGrams returns the grams that Add stores for a value: the grams of
+// the value with Padding repeated N-1 times on each side, or of the value
+// alone when Padding is empty.
 func (ti *TrigramIndex) generateNGrams(runes []rune) []string {
 	text := runes
 	if ti.Padding != "" {
@@ -145,7 +166,12 @@ func (ti *TrigramIndex) generateNGrams(runes []rune) []string {
 		text = append(text, runes...)
 		text = append(text, padRunes...)
 	}
+	return ti.ngramsOf(text)
+}
 
+// ngramsOf returns the distinct N-rune windows of text, in order, without
+// grams that hold only whitespace, or only punctuation and symbol characters.
+func (ti *TrigramIndex) ngramsOf(text []rune) []string {
 	if len(text) < ti.N {
 		return nil
 	}

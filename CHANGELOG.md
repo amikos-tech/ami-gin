@@ -27,6 +27,27 @@
   is not stored in the file, so a reader cannot find or fix such files, and
   a reader upgrade does not help. There is no in-place migration. The wire
   format stays v11.
+- `TrigramIndex.Search` no longer pads the pattern (#125). `Search` padded
+  the pattern as `Add` pads a value, so with `WithPadding` a substring of a
+  stored value looked up padding grams that were never stored, and
+  `Contains` and `Regex` dropped the row group that held the match (N=3,
+  padding `$`, `Add("xabcx")`, `Search("abc")`). `Search` now looks up only
+  the grams of the pattern itself. `NewBuilder`, `gin-index build` and
+  `BuildFromParquet` are unaffected, because they never set padding; only a
+  hand-built `TrigramIndex` has it. A reader with this fix returns correct
+  results for existing padded indexes and files with no rebuild, with one
+  exception: a padded file that also has the #132 defect (`MinLength` raised
+  above N before that fix) still lacks grams and still needs the rebuild
+  that the #132 entry describes. `Contains` and `Regex` on a padded index
+  can return more row groups than before, never fewer matches: the old
+  `Search` also required the padding grams at both ends of the pattern, and
+  that extra pruning is gone; `Add` still stores the padding grams. `Encode`
+  now returns an error for an N below 2 or above 255, and for a padding or a
+  stored gram longer than 255 bytes. The file stores each in one byte, and
+  `Decode` rejects an N of 0 or 1. Before, `Encode` returned no error: it
+  wrote an N of 0 or 1 as it was, and it wrote any other such value wrapped
+  to one byte. `Decode` rejects most such files, and it can read some as
+  another N, another padding or with no grams. The wire format stays v11.
 - `Decode` of a compressed index (`GINc`) no longer allocates a 64 MiB buffer
   for every index (#109). It sizes the first decompression buffer from the
   zstd frame header, so an index that decodes to 17 KB now allocates well
