@@ -96,7 +96,9 @@ func TestTrigramIndexMinLengthClampUsesOwnN(t *testing.T) {
 						}
 					}
 
-					// (c) Hard-coded exact checks.
+					// (c) Hard-coded exact checks. The N=2 "ab" case and the N=4
+					// padded "abc" case fail if Add clamps to a fixed 3 instead
+					// of the index's own N.
 					switch {
 					case n == 4 && padding == "$":
 						if got := grams["$$$a"]; !slices.Equal(got, []int{3, 4}) {
