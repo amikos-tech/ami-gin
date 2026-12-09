@@ -21,11 +21,12 @@
   field), `Search` pruned row groups that held a match. `Add` now treats a
   `MinLength` above N as N. A `MinLength` at or below N behaves as before.
   `MinLength` has a doc comment now. `NewBuilder`, `gin-index build` and
-  `BuildFromParquet` are unaffected, because they keep the threshold equal
-  to N. Rebuild files that you encoded from a low-level `TrigramIndex` whose
-  `MinLength` was raised above N. The threshold is not stored in the file,
-  so a reader cannot find or fix such files, and a reader upgrade does not
-  help. There is no in-place migration. The wire format stays v11.
+  `BuildFromParquet` are unaffected, because they keep
+  `TrigramIndex.MinLength` equal to N. Rebuild files that you encoded from a
+  low-level `TrigramIndex` whose `MinLength` was raised above N. `MinLength`
+  is not stored in the file, so a reader cannot find or fix such files, and
+  a reader upgrade does not help. There is no in-place migration. The wire
+  format stays v11.
 - `Decode` of a compressed index (`GINc`) no longer allocates a 64 MiB buffer
   for every index (#109). It sizes the first decompression buffer from the
   zstd frame header, so an index that decodes to 17 KB now allocates well
