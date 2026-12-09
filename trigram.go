@@ -38,9 +38,10 @@ type TrigramIndex struct {
 	NumRGs   int
 	N        int
 	Padding  string
-	// MinLength: Add skips a value with fewer characters than MinLength.
-	// A value above N is treated as N, because Search looks up N-character
-	// grams. A value at or below N keeps its behaviour (#132).
+	// MinLength is the character count below which Add skips a value. Add
+	// uses min(MinLength, N), because Search looks up N-character grams, so
+	// a MinLength above N is treated as N and a MinLength at or below N
+	// keeps its behaviour (#132).
 	MinLength int
 	// unicodeToken is Decode's copy of GINIndex.trigramUnicodeToken, the
 	// table version Search must honour; "" means trigramUnicodeVersion. The
