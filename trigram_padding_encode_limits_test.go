@@ -80,12 +80,15 @@ func TestTrigramPaddingEncodeRejectsOverLimit(t *testing.T) {
 		{"N=256", func(t *testing.T) *TrigramIndex { return tpelNew(t, WithN(256)) }, "N=256", ""},
 		{"padding 256 bytes", func(t *testing.T) *TrigramIndex {
 			return tpelNew(t, WithN(2), WithPadding(strings.Repeat("a", 256)))
-		}, "256 bytes", strings.Repeat("a", 256)},
+		}, "padding of 256 bytes", strings.Repeat("a", 256)},
+		{"padding 128 characters, 256 bytes", func(t *testing.T) *TrigramIndex {
+			return tpelNew(t, WithN(2), WithPadding(strings.Repeat("é", 128)))
+		}, "padding of 256 bytes", "éé"},
 		{"gram 256 bytes", func(t *testing.T) *TrigramIndex {
 			ti := tpelNew(t, WithN(128))
 			ti.Add(strings.Repeat("é", 128), 0)
 			return ti
-		}, "256 bytes", "éé"},
+		}, "gram of 256 bytes", "éé"},
 		{"N=1", func(t *testing.T) *TrigramIndex { ti := tpelNew(t); ti.N = 1; return ti }, "N=1", ""},
 		{"N=0", func(t *testing.T) *TrigramIndex { ti := tpelNew(t); ti.N = 0; return ti }, "N=0", ""},
 		{"N=-1", func(t *testing.T) *TrigramIndex { ti := tpelNew(t); ti.N = -1; return ti }, "N=-1", ""},
@@ -131,6 +134,44 @@ func TestTrigramPaddingEncodeDeterministic(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), fmt.Sprintf("path ID %d", low)) {
 				t.Fatalf("run %d: error %q does not name the lowest path ID %d", i, err, low)
+			}
+		}
+	})
+
+	t.Run("invalid index behind a valid one", func(t *testing.T) {
+		idx := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
+		low, high := requirePathID(t, idx, "$.s"), requirePathID(t, idx, "$.n")
+		if low > high {
+			low, high = high, low
+		}
+		if low == high {
+			t.Fatal("fixture needs two distinct path IDs")
+		}
+		idx.TrigramIndexes = map[uint16]*TrigramIndex{low: tpelNew(t), high: tpelNew(t, WithN(300))}
+		_, err := Encode(idx)
+		if err == nil {
+			t.Fatal("Encode returned no error")
+		}
+		if !strings.Contains(err.Error(), fmt.Sprintf("path ID %d", high)) {
+			t.Fatalf("error %q does not name the invalid path ID %d", err, high)
+		}
+	})
+
+	t.Run("oversized gram among grams that fit", func(t *testing.T) {
+		// Map order decides which gram the check sees first.
+		for i := 0; i < 20; i++ {
+			ti := tpelNew(t, WithN(128))
+			ti.Add(strings.Repeat("a", 128), 0)
+			ti.Add(strings.Repeat("b", 128), 1)
+			ti.Add(strings.Repeat("c", 128), 2)
+			ti.Add(strings.Repeat("é", 128), 3)
+			idx, _ := tpelIndex(t, ti)
+			_, err := Encode(idx)
+			if err == nil {
+				t.Fatalf("run %d: Encode returned no error", i)
+			}
+			if !strings.Contains(err.Error(), "gram of 256 bytes") {
+				t.Fatalf("run %d: error %q, want the 256-byte gram", i, err)
 			}
 		}
 	})
