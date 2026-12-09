@@ -83,7 +83,8 @@ func MustNewTrigramIndex(numRGs int, opts ...NGramOption) *TrigramIndex {
 
 func (ti *TrigramIndex) Add(value string, rgID int) {
 	runes := trigramLowerRunes(value)
-	// Never skip a value that Search can look up (N or more characters) (#132).
+	// Skip only below min(MinLength, N): a value with N or more characters
+	// makes grams that Search looks up (#132).
 	if len(runes) < min(ti.MinLength, ti.N) {
 		return
 	}
