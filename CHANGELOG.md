@@ -19,7 +19,7 @@
   `Add` skipped values shorter than `TrigramIndex.MinLength`, but `Search`
   looks up N-character grams. With `MinLength` above N (a hand-set exported
   field), `Search` pruned row groups that held a match. `Add` now treats a
-  `MinLength` above N as N. Values at or below N behave as before.
+  `MinLength` above N as N. A `MinLength` at or below N behaves as before.
   `MinLength` has a doc comment now. `NewBuilder`, `gin-index build` and
   `BuildFromParquet` are unaffected, because they keep the threshold equal
   to N. Rebuild files that you encoded from a low-level `TrigramIndex` whose
