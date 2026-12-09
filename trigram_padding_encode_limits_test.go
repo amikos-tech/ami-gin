@@ -74,7 +74,7 @@ func TestTrigramPaddingEncodeRejectsOverLimit(t *testing.T) {
 	tests := []struct {
 		name  string
 		build func(t *testing.T) *TrigramIndex
-		want  string // number that the message must name
+		want  string // text that the message must contain
 		leak  string // text that the message must not contain
 	}{
 		{"N=256", func(t *testing.T) *TrigramIndex { return tpelNew(t, WithN(256)) }, "N=256", ""},

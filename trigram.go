@@ -113,9 +113,9 @@ func (ti *TrigramIndex) Add(value string, rgID int) {
 }
 
 // Search returns the row groups that may hold pattern. It looks up the grams
-// of the pattern itself and adds no padding: every gram of a substring of a
-// stored value is an interior gram that Add stored, while padded pattern
-// grams need not be stored (#125).
+// of the pattern itself and adds no padding: every gram that Search looks up
+// for a substring of a stored value is an interior gram that Add stored (both
+// use ngramsOf), while padded pattern grams need not be stored (#125).
 func (ti *TrigramIndex) Search(pattern string) *RGSet {
 	// Grams written with unknown tables cannot be matched safely.
 	if !trigramUnicodeTokenSupported(ti.unicodeToken) {
