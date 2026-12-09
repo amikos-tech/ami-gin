@@ -43,9 +43,10 @@
   `Search` also required the padding grams at both ends of the pattern, and
   that extra pruning is gone; `Add` still stores the padding grams. `Encode`
   now returns an error for an N below 2 or above 255, and for a padding or a
-  stored gram longer than 255 bytes, because the file stores each in one
-  byte. Before, `Encode` returned no error and wrote a value that does not
-  fit the field: `Decode` rejects most such files, and it can read some as
+  stored gram longer than 255 bytes. The file stores each in one byte, and
+  `Decode` rejects an N of 0 or 1. Before, `Encode` returned no error: it
+  wrote an N of 0 or 1 as it was, and it wrote any other such value wrapped
+  to one byte. `Decode` rejects most such files, and it can read some as
   another N, another padding or with no grams. The wire format stays v11.
 - `Decode` of a compressed index (`GINc`) no longer allocates a 64 MiB buffer
   for every index (#109). It sizes the first decompression buffer from the
