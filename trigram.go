@@ -41,7 +41,8 @@ type TrigramIndex struct {
 	// MinLength is the character count below which Add skips a value. Add
 	// uses min(MinLength, N), because Search looks up N-character grams, so
 	// a MinLength above N is treated as N and a MinLength at or below N
-	// keeps its behaviour (#132).
+	// keeps its behaviour (#132). NewTrigramIndex sets it to N; it is not
+	// encoded, so Decode resets it to N.
 	MinLength int
 	// unicodeToken is Decode's copy of GINIndex.trigramUnicodeToken, the
 	// table version Search must honour; "" means trigramUnicodeVersion. The
