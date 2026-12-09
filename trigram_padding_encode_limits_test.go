@@ -25,11 +25,22 @@ func tpelIndex(t *testing.T, ti *TrigramIndex) (*GINIndex, uint16) {
 // Decode reads each bitmap with.
 func tpelNew(t *testing.T, opts ...NGramOption) *TrigramIndex {
 	t.Helper()
-	ti, err := NewTrigramIndex(len(tmlDocs), opts...)
-	if err != nil {
-		t.Fatalf("NewTrigramIndex: %v", err)
+	return MustNewTrigramIndex(len(tmlDocs), opts...)
+}
+
+// tpelTwoPaths returns a builder index and the path IDs of "$.s" and "$.n",
+// the lower one first.
+func tpelTwoPaths(t *testing.T) (idx *GINIndex, low, high uint16) {
+	t.Helper()
+	idx = buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
+	low, high = requirePathID(t, idx, "$.s"), requirePathID(t, idx, "$.n")
+	if low > high {
+		low, high = high, low
 	}
-	return ti
+	if low == high {
+		t.Fatal("fixture needs two distinct path IDs")
+	}
+	return idx, low, high
 }
 
 func TestTrigramPaddingEncodeAcceptsLimits(t *testing.T) {
@@ -116,14 +127,7 @@ func TestTrigramPaddingEncodeRejectsOverLimit(t *testing.T) {
 
 func TestTrigramPaddingEncodeDeterministic(t *testing.T) {
 	t.Run("lowest path ID first", func(t *testing.T) {
-		idx := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
-		low, high := requirePathID(t, idx, "$.s"), requirePathID(t, idx, "$.n")
-		if low > high {
-			low, high = high, low
-		}
-		if low == high {
-			t.Fatal("fixture needs two distinct path IDs")
-		}
+		idx, low, high := tpelTwoPaths(t)
 		for i := 0; i < 20; i++ {
 			idx.TrigramIndexes = map[uint16]*TrigramIndex{}
 			idx.TrigramIndexes[high] = tpelNew(t, WithN(300))
@@ -139,14 +143,7 @@ func TestTrigramPaddingEncodeDeterministic(t *testing.T) {
 	})
 
 	t.Run("invalid index behind a valid one", func(t *testing.T) {
-		idx := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
-		low, high := requirePathID(t, idx, "$.s"), requirePathID(t, idx, "$.n")
-		if low > high {
-			low, high = high, low
-		}
-		if low == high {
-			t.Fatal("fixture needs two distinct path IDs")
-		}
+		idx, low, high := tpelTwoPaths(t)
 		idx.TrigramIndexes = map[uint16]*TrigramIndex{low: tpelNew(t), high: tpelNew(t, WithN(300))}
 		_, err := Encode(idx)
 		if err == nil {

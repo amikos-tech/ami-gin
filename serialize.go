@@ -2032,7 +2032,7 @@ func validateTrigramMinLengthGuards(idx *GINIndex) error {
 // smallest oversized gram in byte order, so the error is the same on every
 // run. It names lengths, never gram text.
 func validateTrigramWireLimits(idx *GINIndex) error {
-	const maxWire = 255
+	const maxWire = math.MaxUint8
 	for _, pathID := range sortedPathIDs(idx.TrigramIndexes) {
 		ti := idx.TrigramIndexes[pathID]
 		if ti == nil {
@@ -2046,13 +2046,12 @@ func validateTrigramWireLimits(idx *GINIndex) error {
 				pathID, len(ti.Padding), maxWire)
 		}
 		var worst string
-		found := false
 		for gram := range ti.Trigrams {
-			if len(gram) > maxWire && (!found || gram < worst) {
-				worst, found = gram, true
+			if len(gram) > maxWire && (worst == "" || gram < worst) {
+				worst = gram
 			}
 		}
-		if found {
+		if worst != "" {
 			return errors.Errorf("trigram index for path ID %d has a gram of %d bytes, want at most %d",
 				pathID, len(worst), maxWire)
 		}

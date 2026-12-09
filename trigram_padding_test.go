@@ -40,18 +40,25 @@ func TestTrigramPaddingIssueExample(t *testing.T) {
 	tpadRequire(t, ti, "abc", []int{0}, "issue example")
 }
 
+// tpadPatterns returns the first n characters of value, the last n, the n
+// that start at the second character, and value itself.
+func tpadPatterns(value string, n int) (prefix, suffix, interior, whole string) {
+	runes := []rune(value)
+	return string(runes[:n]), string(runes[len(runes)-n:]), string(runes[1 : 1+n]), value
+}
+
 func TestTrigramPaddingSearchSubstrings(t *testing.T) {
 	const value = "xabcdx"
-	runes := []rune(value)
 	for _, n := range []int{2, 3, 4} {
 		for _, padding := range []string{"$", "pq"} {
 			t.Run(fmt.Sprintf("N=%d/pad=%q", n, padding), func(t *testing.T) {
 				ti := tpadBuild(t, n, padding, []string{value, "zzzzzz"})
+				prefix, suffix, interior, whole := tpadPatterns(value, n)
 				patterns := map[string]string{
-					"prefix":   string(runes[:n]),
-					"suffix":   string(runes[len(runes)-n:]),
-					"interior": string(runes[1 : 1+n]),
-					"whole":    value,
+					"prefix":   prefix,
+					"suffix":   suffix,
+					"interior": interior,
+					"whole":    whole,
 				}
 				for name, p := range patterns {
 					tpadRequire(t, ti, p, []int{0}, name)
@@ -66,11 +73,8 @@ func TestTrigramPaddingSearchCollidingPadding(t *testing.T) {
 	for _, n := range []int{2, 3, 4} {
 		for _, padding := range []string{"ab", "é", " "} {
 			ti := tpadBuild(t, n, padding, []string{value, "zzzzzz"})
-			runes := []rune(value)
-			for _, p := range []string{
-				string(runes[:n]), string(runes[len(runes)-n:]),
-				string(runes[1 : 1+n]), value,
-			} {
+			prefix, suffix, interior, whole := tpadPatterns(value, n)
+			for _, p := range []string{prefix, suffix, interior, whole} {
 				want := []int{0}
 				// N=2, padding "ab": Add pads "zzzzzz" to "abzzzzzzab", so
 				// row group 1 also stores the gram "ab".
@@ -87,15 +91,11 @@ func TestTrigramPaddingSearchCollidingPadding(t *testing.T) {
 // index is replaced by a padded one that holds every tmlDocs value.
 func tpadEvaluateIndex(t *testing.T) *GINIndex {
 	t.Helper()
-	idx := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
-	ti, err := NewTrigramIndex(len(tmlDocs), WithN(3), WithPadding("$"))
-	if err != nil {
-		t.Fatalf("NewTrigramIndex: %v", err)
-	}
+	vals := make([]string, len(tmlDocs))
 	for i, doc := range tmlDocs {
-		ti.Add(doc["s"].(string), i)
+		vals[i] = doc["s"].(string)
 	}
-	idx.TrigramIndexes[requirePathID(t, idx, "$.s")] = ti
+	idx, _ := tpelIndex(t, tpadBuild(t, 3, "$", vals))
 	return idx
 }
 
@@ -204,16 +204,12 @@ func TestTrigramPaddingShortCircuits(t *testing.T) {
 
 func TestTrigramPaddingChangedAfterAdd(t *testing.T) {
 	// (i) built unpadded, padding set afterwards.
-	ti := MustNewTrigramIndex(2)
-	ti.Add("xabcx", 0)
-	ti.Add("zzzzz", 1)
+	ti := tpadBuild(t, 3, "", []string{"xabcx", "zzzzz"})
 	ti.Padding = "$"
 	tpadRequire(t, ti, "abc", []int{0}, "padding set after Add")
 
 	// (ii) built padded, padding cleared afterwards.
-	ti = MustNewTrigramIndex(2, WithPadding("$"))
-	ti.Add("xabcx", 0)
-	ti.Add("zzzzz", 1)
+	ti = tpadBuild(t, 3, "$", []string{"xabcx", "zzzzz"})
 	ti.Padding = ""
 	tpadRequire(t, ti, "abc", []int{0}, "padding cleared after Add")
 }
