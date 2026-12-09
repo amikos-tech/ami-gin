@@ -25,11 +25,7 @@ func tmaGrams(ti *TrigramIndex) map[string][]int {
 // padding and MinLength. MinLength is set after construction, as in the issue.
 func tmaBuild(t *testing.T, n int, padding string, minLength int, values []string) *TrigramIndex {
 	t.Helper()
-	opts := []NGramOption{WithN(n)}
-	if padding != "" {
-		opts = append(opts, WithPadding(padding))
-	}
-	ti, err := NewTrigramIndex(len(values), opts...)
+	ti, err := NewTrigramIndex(len(values), WithN(n), WithPadding(padding))
 	if err != nil {
 		t.Fatalf("NewTrigramIndex(N=%d): %v", n, err)
 	}
