@@ -1,7 +1,7 @@
 # Trigram N mismatch goldens (#147)
 
 Both files were written by ami-gin v1.6.0 with go1.26.9. Each has four row
-groups, one document per row group, and the paths `$.s` and `$.t`.
+groups, one document per row group, and the string paths `$.s` and `$.t`.
 
 | File | Content |
 |------|---------|
@@ -10,14 +10,20 @@ groups, one document per row group, and the paths `$.s` and `$.t`.
 
 ## Regenerate
 
-`Encode` refuses the damaged index since #146, so use a worktree of v1.6.0:
+`Encode` refuses the damaged index since #146, so use a worktree of v1.6.0. Run
+this from the repository root:
 
 ```sh
-tree="$(mktemp -d)/v1.6.0"
-git worktree add --detach "$tree" v1.6.0
-mkdir "$tree/cmd/gen"
-cp testdata/trigram-n-mismatch/gen/main.go "$tree/cmd/gen/"
-out="$PWD/testdata/trigram-n-mismatch"
-(cd "$tree" && GOTOOLCHAIN=go1.26.9 go run ./cmd/gen "$out")
-git worktree remove --force "$tree"
+(
+  set -eu
+  out="$PWD/testdata/trigram-n-mismatch"
+  tmp="$(mktemp -d)"
+  trap 'git worktree remove --force "$tmp/tree"; rmdir "$tmp"' EXIT
+  git worktree add --detach "$tmp/tree" v1.6.0
+  mkdir "$tmp/tree/cmd/gen"
+  cp "$out/gen/main.go" "$tmp/tree/cmd/gen/"
+  cd "$tmp/tree"
+  GOTOOLCHAIN=go1.26.9 go run ./cmd/gen "$out"
+  cd "$out"
+)
 ```

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -10,14 +11,12 @@ import (
 	gin "github.com/amikos-tech/ami-gin"
 )
 
-var docs = []string{
-	`{"s": "hello world", "t": "alpha beta"}`,
-	`{"s": "other text", "t": "gamma"}`,
-	`{"s": "日本語テキスト", "t": "alphabet"}`,
-	`{"s": "hello again", "t": "delta"}`,
+var docs = []struct{ s, t string }{
+	{"hello world", "alpha beta"},
+	{"other text", "gamma"},
+	{"日本語テキスト", "alphabet"},
+	{"hello again", "delta"},
 }
-
-var sValues = []string{"hello world", "other text", "日本語テキスト", "hello again"}
 
 func main() {
 	if len(os.Args) != 2 {
@@ -30,8 +29,8 @@ func main() {
 
 	padded, pathID := build()
 	ti := gin.MustNewTrigramIndex(len(docs), gin.WithPadding("$"))
-	for rgID, value := range sValues {
-		ti.Add(value, rgID)
+	for rgID, doc := range docs {
+		ti.Add(doc.s, rgID)
 	}
 	padded.TrigramIndexes[pathID] = ti
 	write("legacy-padded.gin", padded)
@@ -44,7 +43,8 @@ func build() (*gin.GINIndex, uint16) {
 		log.Fatal(err)
 	}
 	for i, doc := range docs {
-		if err := builder.AddDocument(gin.DocID(i), []byte(doc)); err != nil {
+		data := fmt.Sprintf(`{"s": %q, "t": %q}`, doc.s, doc.t)
+		if err := builder.AddDocument(gin.DocID(i), []byte(data)); err != nil {
 			log.Fatal(err)
 		}
 	}

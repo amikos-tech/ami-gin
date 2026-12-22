@@ -3,6 +3,7 @@ package gin
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -102,31 +103,54 @@ func TestTrigramNMismatchDropsIndex(t *testing.T) {
 	}
 }
 
+// The drop also covers an index that has the guards of #111 and #99.
+func TestTrigramNMismatchWithOtherGuards(t *testing.T) {
+	ti := tpelNew(t)
+	ti.Add("abcd", 0)
+	tnmWriteN(ti, 4)
+	idx, _ := tpelIndex(t, ti)
+	idx.Config.TrigramMinLength = 5
+	idx.trigramUnicodeToken = trigramUnicodeForeignToken
+
+	decoded := mustRoundTripIndex(t, idx)
+	for _, idx := range []*GINIndex{decoded, mustRoundTripIndex(t, decoded)} {
+		tnmRequireDropped(t, idx, "$.s")
+		requireRows(t, idx, Contains("$.s", "abcd"), tmlAllRGs)
+		requireRows(t, idx, EQ("$.s", "abcd"), []int{0})
+		if version, _ := idx.TrigramUnicodeVersion(); version != trigramUnicodeForeignToken {
+			t.Errorf("TrigramUnicodeVersion() = %q, want %q", version, trigramUnicodeForeignToken)
+		}
+	}
+}
+
 func TestTrigramNMismatchKeepsHealthyIndex(t *testing.T) {
+	const value = "abcdefgh日本語éßabcdefgh"
 	for _, n := range []int{3, 4, 20} {
 		for _, padding := range []string{"", "$", "日", "ab", "\xff"} {
-			ti := tpelNew(t, WithN(n), WithPadding(padding))
-			ti.Add("abcdefgh日本語éßabcdefgh", 1)
-			idx, pathID := tpelIndex(t, ti)
-			encoded, err := Encode(idx)
-			if err != nil {
-				t.Fatalf("N=%d padding %q: Encode: %v", n, padding, err)
-			}
-			decoded, err := Decode(encoded)
-			if err != nil {
-				t.Fatalf("N=%d padding %q: Decode: %v", n, padding, err)
-			}
-			if decoded.TrigramIndexes[pathID] == nil {
-				t.Errorf("N=%d padding %q: Decode dropped a healthy trigram index", n, padding)
-			}
-			requireRows(t, decoded, Contains("$.s", "abcdefgh日本語éßabcdefgh"), []int{1})
-			again, err := Encode(decoded)
-			if err != nil {
-				t.Fatalf("N=%d padding %q: second Encode: %v", n, padding, err)
-			}
-			if !bytes.Equal(again, encoded) {
-				t.Errorf("N=%d padding %q: the bytes changed after Decode and Encode", n, padding)
-			}
+			t.Run(fmt.Sprintf("N=%d padding %q", n, padding), func(t *testing.T) {
+				ti := tpelNew(t, WithN(n), WithPadding(padding))
+				ti.Add(value, 1)
+				idx, pathID := tpelIndex(t, ti)
+				encoded, err := Encode(idx)
+				if err != nil {
+					t.Fatalf("Encode: %v", err)
+				}
+				decoded, err := Decode(encoded)
+				if err != nil {
+					t.Fatalf("Decode: %v", err)
+				}
+				if decoded.TrigramIndexes[pathID] == nil {
+					t.Error("Decode dropped a healthy trigram index")
+				}
+				requireRows(t, decoded, Contains("$.s", value), []int{1})
+				again, err := Encode(decoded)
+				if err != nil {
+					t.Fatalf("second Encode: %v", err)
+				}
+				if !bytes.Equal(again, encoded) {
+					t.Error("the bytes changed after Decode and Encode")
+				}
+			})
 		}
 	}
 }

@@ -625,7 +625,9 @@ func encodeWithLevel(idx *GINIndex, level CompressionLevel, profile EncoderProfi
 //
 // Decode drops the trigram index of a path when a stored gram does not have
 // TrigramIndex.N characters (#147). Contains and Regex on that path then return
-// every row group, and TrigramIndexes has no entry for it.
+// every row group, and TrigramIndexes has no entry for it, although its
+// PathEntry.Flags keeps FlagTrigramIndex. Decode cannot find an index that lacks
+// grams but holds only grams of N characters.
 func Decode(data []byte) (*GINIndex, error) {
 	return DecodeContext(context.Background(), data)
 }
@@ -1829,9 +1831,9 @@ func writeTrigramIndexes(w io.Writer, idx *GINIndex) error {
 }
 
 // readTrigramIndexes reads the trigram index of each path. It records an unknown
-// gram size when a gram does not have N characters: N was changed after Add, so
-// a lookup of N-character grams could lose row groups (#147). Decode drops such
-// an index with dropUnknownGramSizeIndexes.
+// gram size when a gram does not have N characters, for example because N was
+// changed after Add: a lookup of N-character grams could then lose row groups
+// (#147). Decode drops such an index with dropUnknownGramSizeIndexes.
 func readTrigramIndexes(r io.Reader, idx *GINIndex) error {
 	var numPaths uint32
 	if err := binary.Read(r, binary.LittleEndian, &numPaths); err != nil {
