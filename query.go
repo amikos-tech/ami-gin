@@ -810,7 +810,7 @@ func (idx *GINIndex) evaluateContains(pathID int, entry *PathEntry, value any) *
 		return AllRGs(numRGs)
 	}
 
-	return ti.Search(pattern)
+	return ti.searchWithin(pattern, numRGs)
 }
 
 func (idx *GINIndex) evaluateRegex(pathID int, entry *PathEntry, value any) *RGSet {
@@ -847,7 +847,7 @@ func (idx *GINIndex) evaluateRegex(pathID int, entry *PathEntry, value any) *RGS
 			return AllRGs(numRGs)
 		}
 		// Use trigram index to find candidate row groups
-		litResult := ti.Search(lit)
+		litResult := ti.searchWithin(lit, numRGs)
 		result = result.Union(litResult)
 	}
 

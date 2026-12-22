@@ -1,0 +1,190 @@
+package gin
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+const tnrgRepair = "raise Header.NumRowGroups if the added row groups exist, or trim the trigram index to the header count " +
+	"(TrigramIndex.NumRGs, and for each wide bitmap its count and its bits at or above the header count)"
+
+// tnrgHand builds a 5-row-group index with hand-set bitmap counts. No Add call
+// made it, and every gram has N characters.
+func tnrgHand(counts map[string]int) *TrigramIndex {
+	ti := &TrigramIndex{Trigrams: map[string]*RGSet{}, NumRGs: 5, N: 3, MinLength: 3}
+	for gram, n := range counts {
+		rs := MustNewRGSet(5)
+		rs.Set(0)
+		rs.NumRGs = n
+		ti.Trigrams[gram] = rs
+	}
+	return ti
+}
+
+func TestTrigramEvaluateIgnoresNumRGsWrite(t *testing.T) {
+	require := func(t *testing.T, idx *GINIndex, p Predicate, want []int) {
+		t.Helper()
+		requirePredicateResult(t, idx, []Predicate{p}, want, fmt.Sprintf("%v %v", p.Operator, p.Value))
+	}
+
+	for _, numRGs := range []int{2, 0, -1, 100} {
+		t.Run(fmt.Sprintf("NumRGs=%d", numRGs), func(t *testing.T) {
+			idx := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
+			idx.TrigramIndexes[requirePathID(t, idx, "$.s")].NumRGs = numRGs
+			require(t, idx, Contains("$.s", "ab"), tmlAllRGs)
+			require(t, idx, Regex("$.s", `\.\.\.`), tmlAllRGs)
+			require(t, idx, Contains("$.s", "abcd"), []int{0, 4})
+			if numRGs == 0 {
+				require(t, idx, Contains("$.s", "qqqq"), []int{})
+			}
+		})
+	}
+
+	// Each case answers without a stored bitmap, so only the header count can
+	// give the row groups.
+	fallbacks := []struct {
+		name, path, literal string
+		index               func(t *testing.T) *GINIndex
+	}{
+		{"foreign unicode token", "$.v", "hello", func(t *testing.T) *GINIndex {
+			return decodeWithTrigramToken(t, trigramUnicodeForeignToken)
+		}},
+		{"unsafe minimum length", "$.s", "abcd", func(t *testing.T) *GINIndex {
+			idx, err := Decode(buildLegacyTrigramMinLengthEncoded(t, DefaultConfig(), 5, tmlDocs))
+			if err != nil {
+				t.Fatalf("Decode() error = %v", err)
+			}
+			return idx
+		}},
+		{"unknown gram size", "$.s", "abcd", func(t *testing.T) *GINIndex {
+			idx, _ := tpelIndex(t, tnrgHand(map[string]int{"abc": 5, "wxyz": 5}))
+			return idx
+		}},
+		{"gram size 0", "$.s", "abcd", func(t *testing.T) *GINIndex {
+			ti := tpelNew(t)
+			ti.N = 0
+			ti.Add("abcd", 0)
+			idx, _ := tpelIndex(t, ti)
+			return idx
+		}},
+	}
+	for _, tc := range fallbacks {
+		t.Run(tc.name, func(t *testing.T) {
+			idx := tc.index(t)
+			all := AllRGs(int(idx.Header.NumRowGroups)).ToSlice()
+			for _, numRGs := range []int{1, 0, -1} {
+				idx.TrigramIndexes[requirePathID(t, idx, tc.path)].NumRGs = numRGs
+				require(t, idx, Contains(tc.path, tc.literal), all)
+				require(t, idx, Regex(tc.path, tc.literal+".*"), all)
+			}
+		})
+	}
+}
+
+func TestTrigramAddWidensBitmapAfterNumRGsRaise(t *testing.T) {
+	ti := MustNewTrigramIndex(2)
+	ti.Add("abcd", 1)
+	ti.NumRGs = 4
+
+	// A row group that fits the bitmap leaves its count.
+	ti.Add("abcd", 0)
+	if got := ti.Trigrams["abc"].NumRGs; got != 2 {
+		t.Errorf("count after a row group that fits = %d, want 2", got)
+	}
+	// One at or above NumRGs does not widen it either.
+	ti.Add("abcd", 7)
+	if got := ti.Trigrams["abc"].NumRGs; got != 2 {
+		t.Errorf("count after a row group above NumRGs = %d, want 2", got)
+	}
+	tnaaSearch(t, ti, "abcd", []int{0, 1})
+
+	ti.Add("abcd", 3)
+	tnaaSearch(t, ti, "abcd", []int{0, 1, 3})
+	if got := ti.Trigrams["abc"].NumRGs; got != 4 {
+		t.Errorf("count after a widen = %d, want 4", got)
+	}
+}
+
+func TestTrigramNumRGsZeroOrLessNoPanic(t *testing.T) {
+	for _, numRGs := range []int{0, -1} {
+		t.Run(fmt.Sprintf("NumRGs=%d", numRGs), func(t *testing.T) {
+			empty := MustNewTrigramIndex(numRGs)
+			empty.Add("abcd", 0)
+			for _, pattern := range []string{"ab", "abcd", "..."} {
+				tnaaSearch(t, empty, pattern, []int{})
+			}
+
+			ti := MustNewTrigramIndex(2)
+			ti.Add("abcd", 1)
+			ti.NumRGs = numRGs
+			before := ti.TrigramCount()
+			ti.Add("wxyz", 0)
+			if got := ti.TrigramCount(); got != before {
+				t.Errorf("TrigramCount = %d, want %d", got, before)
+			}
+			ti.Add("abcd", 0)
+			tnaaSearch(t, ti, "abcd", []int{0, 1})
+		})
+	}
+}
+
+func TestTrigramEncodeRejectsWideBitmap(t *testing.T) {
+	t.Run("widened by Add", func(t *testing.T) {
+		ti := tpelNew(t)
+		ti.Add("abcd", 0)
+		ti.NumRGs = 7
+		ti.Add("abcd", 6)
+		idx, pathID := tpelIndex(t, ti)
+		msg := tnaaEncodeError(t, idx, fmt.Sprintf("path ID %d", pathID), "count of 7", "5 row groups", tnrgRepair)
+		if strings.Contains(msg, "abc") {
+			t.Errorf("error %q contains gram text", msg)
+		}
+
+		ti.NumRGs = 5
+		tnaaEncodeError(t, idx, "count of 7")
+
+		for _, rs := range ti.Trigrams {
+			if rs.NumRGs > 5 {
+				rs.NumRGs = 5
+				rs.Roaring().RemoveRange(5, 1<<32)
+			}
+		}
+		decoded := mustRoundTripIndex(t, idx)
+		for gram, rs := range decoded.TrigramIndexes[pathID].Trigrams {
+			if rs.NumRGs != 5 || fmt.Sprint(rs.ToSlice()) != "[0]" {
+				t.Errorf("decoded bitmap %q: count %d, bits %v, want 5 and [0]", gram, rs.NumRGs, rs.ToSlice())
+			}
+		}
+	})
+
+	t.Run("negative count", func(t *testing.T) {
+		idx, _ := tpelIndex(t, tnrgHand(map[string]int{"abc": -1}))
+		tnaaEncodeError(t, idx, "count of -1")
+	})
+
+	t.Run("count above 32 bits", func(t *testing.T) {
+		if strconv.IntSize < 64 {
+			t.Skip("needs a 64-bit int")
+		}
+		// A uint32 cast of this count is 0.
+		wide := uint64(1) << 32
+		idx, _ := tpelIndex(t, tnrgHand(map[string]int{"abc": int(wide)}))
+		tnaaEncodeError(t, idx, "count of 4294967296")
+	})
+
+	t.Run("same error on each run", func(t *testing.T) {
+		idx, low, high := tpelTwoPaths(t)
+		idx.TrigramIndexes = map[uint16]*TrigramIndex{
+			low:  tnrgHand(map[string]int{"abc": 7, "bcd": 9}),
+			high: tnrgHand(map[string]int{"abc": 11}),
+		}
+		first := tnaaEncodeError(t, idx, fmt.Sprintf("path ID %d", low), "count of 7")
+		for i := 0; i < 50; i++ {
+			if got := tnaaEncodeError(t, idx); got != first {
+				t.Fatalf("run %d: error %q, want %q", i, got, first)
+			}
+		}
+	})
+}

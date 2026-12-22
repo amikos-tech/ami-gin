@@ -4,6 +4,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/RoaringBitmap/roaring/v2"
 	"github.com/pkg/errors"
 )
 
@@ -44,7 +45,14 @@ func WithPadding(pad string) NGramOption {
 
 type TrigramIndex struct {
 	Trigrams map[string]*RGSet
-	NumRGs   int
+	// NumRGs is the row-group count for new bitmaps and for the answers of
+	// Search. A write to it does not change what GINIndex.Evaluate returns
+	// (#140). A bare Search answers within NumRGs, so lowering it without a
+	// trim of each bitmap in Trigrams is not covered and loses row groups.
+	// After a raise, Add widens a stored bitmap when the row group needs it,
+	// and Encode then refuses a count above the header count. With 0 or less,
+	// Add stores no new gram.
+	NumRGs int
 	// N is the gram size. The first Add call records it, also when that call
 	// skips the value, so a write to N before that call counts. After it, Add,
 	// Search and the query path ignore N (#140). Decode records the stored N.
@@ -152,10 +160,19 @@ func (ti *TrigramIndex) Add(value string, rgID int) {
 
 	ngrams := ti.generateNGrams(runes, n)
 	for _, ng := range ngrams {
-		if _, ok := ti.Trigrams[ng]; !ok {
-			ti.Trigrams[ng] = MustNewRGSet(ti.NumRGs)
+		rgSet, ok := ti.Trigrams[ng]
+		if !ok {
+			// An RGSet needs at least one row group.
+			if ti.NumRGs <= 0 {
+				continue
+			}
+			rgSet = MustNewRGSet(ti.NumRGs)
+			ti.Trigrams[ng] = rgSet
+		} else if rgID >= rgSet.NumRGs && rgID >= 0 && rgID < ti.NumRGs {
+			// NumRGs was raised after this bitmap was made (#140).
+			rgSet.NumRGs = ti.NumRGs
 		}
-		ti.Trigrams[ng].Set(rgID)
+		rgSet.Set(rgID)
 	}
 }
 
@@ -164,33 +181,40 @@ func (ti *TrigramIndex) Add(value string, rgID int) {
 // for a substring of a stored value is an interior gram that Add stored (both
 // use ngramsOf), while padded pattern grams need not be stored (#125).
 func (ti *TrigramIndex) Search(pattern string) *RGSet {
+	return ti.searchWithin(pattern, ti.NumRGs)
+}
+
+// searchWithin is Search with numRGs as the row-group count of each answer
+// that holds no stored bitmap. The query path passes the header count, so a
+// write to NumRGs does not change its answers (#140). It does not write to ti.
+func (ti *TrigramIndex) searchWithin(pattern string, numRGs int) *RGSet {
 	// Grams written with unknown tables cannot be matched safely.
 	if !trigramUnicodeTokenSupported(ti.unicodeToken) {
-		return AllRGs(ti.NumRGs)
+		return allRGsWithin(numRGs)
 	}
 	// The writer skipped terms, so absent grams prove nothing (#111).
 	if ti.minLengthUnsafe {
-		return AllRGs(ti.NumRGs)
+		return allRGsWithin(numRGs)
 	}
 	n, _ := ti.gramSizeInUse()
 	if n < 1 {
-		return AllRGs(ti.NumRGs)
+		return allRGsWithin(numRGs)
 	}
 	runes := trigramLowerRunes(pattern)
 	if len(runes) < n {
-		return AllRGs(ti.NumRGs)
+		return allRGsWithin(numRGs)
 	}
 
 	ngrams := ngramsOf(runes, n)
 	if len(ngrams) == 0 {
-		return AllRGs(ti.NumRGs)
+		return allRGsWithin(numRGs)
 	}
 
 	var result *RGSet
 	for _, ng := range ngrams {
 		rgSet, ok := ti.Trigrams[ng]
 		if !ok {
-			return NoRGs(ti.NumRGs)
+			return noRGsWithin(numRGs)
 		}
 		if result == nil {
 			result = rgSet.Clone()
@@ -203,6 +227,22 @@ func (ti *TrigramIndex) Search(pattern string) *RGSet {
 	}
 
 	return result
+}
+
+// allRGsWithin and noRGsWithin give an empty set for a count of 0 or less,
+// which AllRGs and NoRGs cannot take (#140).
+func allRGsWithin(n int) *RGSet {
+	if n <= 0 {
+		return RGSetFromRoaring(roaring.New(), 0)
+	}
+	return AllRGs(n)
+}
+
+func noRGsWithin(n int) *RGSet {
+	if n <= 0 {
+		return RGSetFromRoaring(roaring.New(), 0)
+	}
+	return NoRGs(n)
 }
 
 // generateNGrams returns the grams that Add stores for a value: the grams of
