@@ -94,14 +94,15 @@ func TestTrigramAddWidensBitmapAfterNumRGsRaise(t *testing.T) {
 		t.Errorf("count after a row group that fits = %d, want 2", got)
 	}
 	// One at or above NumRGs does not widen it either.
-	ti.Add("abcd", 7)
+	ti.Add("abcd", 4)
 	if got := ti.Trigrams["abc"].NumRGs; got != 2 {
-		t.Errorf("count after a row group above NumRGs = %d, want 2", got)
+		t.Errorf("count after a row group equal to NumRGs = %d, want 2", got)
 	}
 	tnaaSearch(t, ti, "abcd", []int{0, 1})
 
-	ti.Add("abcd", 3)
-	tnaaSearch(t, ti, "abcd", []int{0, 1, 3})
+	// Row group 2 is the first one that the bitmap count of 2 does not allow.
+	ti.Add("abcd", 2)
+	tnaaSearch(t, ti, "abcd", []int{0, 1, 2})
 	if got := ti.Trigrams["abc"].NumRGs; got != 4 {
 		t.Errorf("count after a widen = %d, want 4", got)
 	}
@@ -186,6 +187,11 @@ func TestTrigramEncodeRejectsWideBitmap(t *testing.T) {
 		} {
 			requirePredicateResult(t, decoded, []Predicate{tc.p}, tc.want, fmt.Sprintf("%v %v", tc.p.Operator, tc.p.Value))
 		}
+	})
+
+	t.Run("count of one above the header count", func(t *testing.T) {
+		idx, _ := tpelIndex(t, tnrgHand(map[string]int{"abc": 6}))
+		tnaaEncodeError(t, idx, "count of 6", "5 row groups", tnrgRepair)
 	})
 
 	t.Run("count above 32 bits", func(t *testing.T) {

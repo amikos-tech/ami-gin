@@ -2,6 +2,7 @@ package gin
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -90,10 +91,21 @@ func TestTrigramNChangedAfterAddSearch(t *testing.T) {
 	})
 
 	t.Run("padded Add with N=0", func(t *testing.T) {
-		ti := MustNewTrigramIndex(2, WithPadding("$"))
-		ti.Add("abcd", 1)
-		ti.N = 0
-		ti.Add("abcd", 0)
+		ti := MustNewTrigramIndex(3, WithPadding("$"))
+		control := MustNewTrigramIndex(3, WithPadding("$"))
+		for _, x := range []*TrigramIndex{ti, control} {
+			x.Add("abcd", 1)
+			if x == ti {
+				x.N = 0
+			}
+			x.Add("abcd", 0)
+			x.Add("wxyz", 2)
+		}
+		tnaaSearch(t, ti, "abcd", []int{0, 1})
+		tnaaSearch(t, ti, "wxyz", []int{2})
+		if got, want := tmaGrams(ti), tmaGrams(control); !reflect.DeepEqual(got, want) {
+			t.Errorf("stored grams = %v, want %v", got, want)
+		}
 	})
 }
 
@@ -112,6 +124,9 @@ func TestTrigramNFirstAddCallRecordsSize(t *testing.T) {
 		ti.Add("abcd", 1)
 		ti.N = 3
 		tnaaSearch(t, ti, "bc", []int{1})
+		// MinLength is still 3, so only the recorded size keeps "xy".
+		ti.Add("xy", 0)
+		tnaaSearch(t, ti, "xy", []int{0})
 	})
 }
 
@@ -262,6 +277,14 @@ func TestTrigramEncodeRejectsChangedN(t *testing.T) {
 			tnaaPredicates(t, mustRoundTripIndex(t, idx))
 		})
 	}
+
+	t.Run("a lower N", func(t *testing.T) {
+		ti := tpelNew(t, WithN(4))
+		ti.Add("abcd", 0)
+		ti.N = 3
+		idx, _ := tpelIndex(t, ti)
+		tnaaEncodeError(t, idx, "N=3", "gram size of 4")
+	})
 
 	// The range error keeps its text and comes first.
 	t.Run("N=1", func(t *testing.T) {
