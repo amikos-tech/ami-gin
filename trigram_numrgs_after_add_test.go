@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-const tnrgRepair = "raise Header.NumRowGroups if the added row groups exist, or trim the trigram index to the header count " +
-	"(TrigramIndex.NumRGs, and for each wide bitmap its count and its bits at or above the header count)"
+const tnrgRepair = "raise Header.NumRowGroups if the added row groups exist and every other index holds them too, " +
+	"or trim the trigram index to the header count (TrigramIndex.NumRGs, and for each wide bitmap its count and its bits at or above the header count)"
 
 // tnrgHand builds a 5-row-group index with hand-set bitmap counts. No Add call
 // made it, and every gram has N characters.
@@ -161,7 +161,31 @@ func TestTrigramEncodeRejectsWideBitmap(t *testing.T) {
 
 	t.Run("negative count", func(t *testing.T) {
 		idx, _ := tpelIndex(t, tnrgHand(map[string]int{"abc": -1}))
-		tnaaEncodeError(t, idx, "count of -1")
+		msg := tnaaEncodeError(t, idx, "count of -1, want 0 to 5; build the index again")
+		if strings.Contains(msg, "raise") || strings.Contains(msg, "trim") {
+			t.Errorf("error %q names a repair that does not work", msg)
+		}
+	})
+
+	t.Run("lowered header count", func(t *testing.T) {
+		docs := append(append([]map[string]any{}, tmlDocs...), map[string]any{"s": "abcdxy"}, map[string]any{"n": 1})
+		idx := buildTrigramUnicodeIndex(t, DefaultConfig(), docs)
+		idx.Header.NumRowGroups = 5
+		tnaaEncodeError(t, idx, "count of 7", "5 row groups", tnrgRepair)
+
+		// Every index holds row groups 5 and 6, so the raise is a true repair.
+		idx.Header.NumRowGroups = 7
+		decoded := mustRoundTripIndex(t, idx)
+		for _, tc := range []struct {
+			p    Predicate
+			want []int
+		}{
+			{Contains("$.s", "abcd"), []int{0, 4, 5}},
+			{EQ("$.s", "abcdxy"), []int{5}},
+			{IsNotNull("$.s"), []int{0, 1, 2, 3, 4, 5}},
+		} {
+			requirePredicateResult(t, decoded, []Predicate{tc.p}, tc.want, fmt.Sprintf("%v %v", tc.p.Operator, tc.p.Value))
+		}
 	})
 
 	t.Run("count above 32 bits", func(t *testing.T) {
@@ -184,6 +208,17 @@ func TestTrigramEncodeRejectsWideBitmap(t *testing.T) {
 		for i := 0; i < 50; i++ {
 			if got := tnaaEncodeError(t, idx); got != first {
 				t.Fatalf("run %d: error %q, want %q", i, got, first)
+			}
+		}
+
+		// The smallest gram decides between the two texts too.
+		for i := 0; i < 50; i++ {
+			idx, _ := tpelIndex(t, tnrgHand(map[string]int{"abc": -1, "bcd": 7}))
+			tnaaEncodeError(t, idx, "count of -1,")
+			idx, _ = tpelIndex(t, tnrgHand(map[string]int{"abc": 7, "bcd": -1}))
+			tnaaEncodeError(t, idx, "count of 7,")
+			if t.Failed() {
+				return
 			}
 		}
 	})

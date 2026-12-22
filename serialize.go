@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	stderrors "errors"
+	"fmt"
 	"io"
 	"math"
 	"sort"
@@ -2053,11 +2054,15 @@ func validateTrigramWireLimits(idx *GINIndex) error {
 		size, known := ti.gramSizeInUse()
 		if !known {
 			return errors.Errorf("trigram index for path ID %d has N=%d, but the gram size of its stored grams is unknown: "+
-				"they did not all have N characters; build the index again with Add", pathID, ti.N)
+				"they did not all have N characters when it was checked; fill a new TrigramIndex with Add", pathID, ti.N)
 		}
 		if size != ti.N {
-			return errors.Errorf("trigram index for path ID %d has N=%d, but its grams were stored with a gram size of %d; "+
-				"N must not change after the first Add", pathID, ti.N, size)
+			repair := "fill a new TrigramIndex with Add"
+			if size >= 2 && size <= maxWire {
+				repair = fmt.Sprintf("set N back to %d, or %s", size, repair)
+			}
+			return errors.Errorf("trigram index for path ID %d has N=%d, but the first Add or Decode recorded a gram size of %d; %s",
+				pathID, ti.N, size, repair)
 		}
 		// This is incompleteWithin without a cast of the header count, which
 		// can be negative where int has 32 bits.
@@ -2086,11 +2091,16 @@ func validateTrigramWireLimits(idx *GINIndex) error {
 			return errors.Errorf("trigram index for path ID %d has a gram of %d bytes, want at most %d",
 				pathID, len(worst), maxWire)
 		}
+		if wide && wideCount < 0 {
+			return errors.Errorf("trigram index for path ID %d has a bitmap with a row-group count of %d, want 0 to %d; "+
+				"build the index again", pathID, wideCount, idx.Header.NumRowGroups)
+		}
 		if wide {
 			return errors.Errorf("trigram index for path ID %d has a bitmap with a row-group count of %d, "+
-				"but the index header has %d row groups; raise Header.NumRowGroups if the added row groups exist, "+
-				"or trim the trigram index to the header count (TrigramIndex.NumRGs, and for each wide bitmap "+
-				"its count and its bits at or above the header count)", pathID, wideCount, idx.Header.NumRowGroups)
+				"but the index header has %d row groups; raise Header.NumRowGroups if the added row groups exist "+
+				"and every other index holds them too, or trim the trigram index to the header count "+
+				"(TrigramIndex.NumRGs, and for each wide bitmap its count and its bits at or above the header count)",
+				pathID, wideCount, idx.Header.NumRowGroups)
 		}
 	}
 	return nil

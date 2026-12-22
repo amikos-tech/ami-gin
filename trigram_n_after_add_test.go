@@ -146,14 +146,20 @@ func TestTrigramRecordedSizeZeroOrLess(t *testing.T) {
 		})
 	}
 
-	t.Run("Encode", func(t *testing.T) {
-		ti := tpelNew(t, WithPadding("$"))
-		ti.N = 0
-		ti.Add("abcd", 1)
-		ti.N = 3
-		idx, _ := tpelIndex(t, ti)
-		tnaaEncodeError(t, idx, "N=3", "gram size of 0")
-	})
+	// Encode refuses each of these sizes, so setting N back repairs nothing.
+	for _, n := range []int{0, 1, 256} {
+		t.Run(fmt.Sprintf("Encode, size %d", n), func(t *testing.T) {
+			ti := tpelNew(t, WithPadding("$"))
+			ti.N = n
+			ti.Add("abcd", 1)
+			ti.N = 3
+			idx, _ := tpelIndex(t, ti)
+			msg := tnaaEncodeError(t, idx, "N=3", fmt.Sprintf("recorded a gram size of %d; fill a new TrigramIndex with Add", n))
+			if strings.Contains(msg, "set N back") {
+				t.Errorf("error %q names a repair that does not work", msg)
+			}
+		})
+	}
 
 	t.Run("N=1 before the first Add", func(t *testing.T) {
 		ti := tpelNew(t)
@@ -194,8 +200,9 @@ func TestTrigramNoRecordIndex(t *testing.T) {
 		ti.N = 4
 		tnaaSearch(t, ti, "abcd", tmlAllRGs)
 		idx, pathID := tpelIndex(t, ti)
-		msg := tnaaEncodeError(t, idx, fmt.Sprintf("path ID %d", pathID), "N=4", "unknown")
-		if strings.Contains(msg, "stored with a gram size of") || strings.Contains(msg, "abc") {
+		msg := tnaaEncodeError(t, idx, fmt.Sprintf("path ID %d", pathID), "N=4",
+			"unknown: they did not all have N characters when it was checked; fill a new TrigramIndex with Add")
+		if strings.Contains(msg, "recorded a gram size of") || strings.Contains(msg, "abc") {
 			t.Errorf("error %q names a recorded size or a gram", msg)
 		}
 	})
@@ -249,7 +256,10 @@ func TestTrigramEncodeRejectsChangedN(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			pathID := requirePathID(t, idx, "$.s")
 			idx.TrigramIndexes[pathID].N = 4
-			tnaaEncodeError(t, idx, fmt.Sprintf("path ID %d", pathID), "N=4", "gram size of 3")
+			tnaaEncodeError(t, idx, fmt.Sprintf("path ID %d", pathID), "N=4",
+				"the first Add or Decode recorded a gram size of 3; set N back to 3, or fill a new TrigramIndex with Add")
+			idx.TrigramIndexes[pathID].N = 3
+			tnaaPredicates(t, mustRoundTripIndex(t, idx))
 		})
 	}
 
