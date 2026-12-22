@@ -626,8 +626,8 @@ func encodeWithLevel(idx *GINIndex, level CompressionLevel, profile EncoderProfi
 // Decode drops the trigram index of a path when a stored gram does not have
 // TrigramIndex.N characters (#147). Contains and Regex on that path then return
 // every row group, and TrigramIndexes has no entry for it, although its
-// PathEntry.Flags keeps FlagTrigramIndex. Decode cannot find an index that lacks
-// grams but holds only grams of N characters.
+// PathEntry.Flags keeps FlagTrigramIndex. This check cannot find an index that
+// lacks grams but holds only grams of N characters.
 func Decode(data []byte) (*GINIndex, error) {
 	return DecodeContext(context.Background(), data)
 }
