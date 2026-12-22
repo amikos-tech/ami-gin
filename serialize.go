@@ -523,11 +523,11 @@ func encodeWithLevel(idx *GINIndex, level CompressionLevel, profile EncoderProfi
 	if err := validateTrigramUnicodeTokens(idx); err != nil {
 		return nil, errors.Wrap(err, "validate trigram unicode version")
 	}
-	if err := validateTrigramMinLengthGuards(idx); err != nil {
-		return nil, errors.Wrap(err, "validate trigram min length guard")
-	}
 	if err := validateTrigramWireLimits(idx); err != nil {
 		return nil, errors.Wrap(err, "validate trigram wire limits")
+	}
+	if err := validateTrigramMinLengthGuards(idx); err != nil {
+		return nil, errors.Wrap(err, "validate trigram min length guard")
 	}
 
 	var buf bytes.Buffer
@@ -1860,6 +1860,8 @@ func readTrigramIndexes(r io.Reader, idx *GINIndex) error {
 		if err != nil {
 			return err
 		}
+		// A later Add keeps the stored size, not a changed N (#140).
+		ti.recordGramSize(int(n))
 		var numTrigrams uint32
 		if err := binary.Read(r, binary.LittleEndian, &numTrigrams); err != nil {
 			return errors.Wrapf(ErrInvalidFormat, "read trigram index trigram count: %v", err)
@@ -2028,7 +2030,9 @@ func validateTrigramMinLengthGuards(idx *GINIndex) error {
 // cannot write. That function writes N, the padding length and each gram
 // length in one byte, so a value above 255 or a negative N would wrap
 // silently (#125). It also refuses an N of 0 or 1, which fits in the byte but
-// which Decode rejects. It visits paths in sorted order and reports the
+// which Decode rejects. It refuses an N that differs from the gram size of the
+// stored grams, or grams of an unknown size, because Decode would look them up
+// with the written N (#140). It visits paths in sorted order and reports the
 // smallest oversized gram in byte order, so the error is the same on every
 // run. It names lengths, never gram text.
 func validateTrigramWireLimits(idx *GINIndex) error {
@@ -2040,6 +2044,15 @@ func validateTrigramWireLimits(idx *GINIndex) error {
 		}
 		if ti.N < 2 || ti.N > maxWire {
 			return errors.Errorf("trigram index for path ID %d has N=%d, want 2 to %d", pathID, ti.N, maxWire)
+		}
+		size, known := ti.gramSizeInUse()
+		if !known {
+			return errors.Errorf("trigram index for path ID %d has N=%d, but the gram size of its stored grams is unknown: "+
+				"they did not all have N characters; build the index again with Add", pathID, ti.N)
+		}
+		if size != ti.N {
+			return errors.Errorf("trigram index for path ID %d has N=%d, but its grams were stored with a gram size of %d; "+
+				"N must not change after the first Add", pathID, ti.N, size)
 		}
 		if len(ti.Padding) > maxWire {
 			return errors.Errorf("trigram index for path ID %d has a padding of %d bytes, want at most %d",

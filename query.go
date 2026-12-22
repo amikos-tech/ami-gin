@@ -840,8 +840,9 @@ func (idx *GINIndex) evaluateRegex(pathID int, entry *PathEntry, value any) *RGS
 	// For each literal alternative, find matching row groups using trigrams
 	// Union the results (OR semantics for alternation)
 	result := NoRGs(numRGs)
+	n, _ := ti.gramSizeInUse()
 	for _, lit := range info.Literals {
-		if utf8.RuneCountInString(lit) < ti.N {
+		if utf8.RuneCountInString(lit) < n {
 			// Literal too short, can't use trigrams - must include all RGs
 			return AllRGs(numRGs)
 		}

@@ -2,6 +2,7 @@ package gin
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/pkg/errors"
 )
@@ -27,7 +28,8 @@ func WithN(n int) NGramOption {
 }
 
 // WithPadding sets the padding that Add puts on each side of a value, repeated
-// N-1 times. Add stores the padding grams for each value that it indexes.
+// N-1 times, where N is the gram size that the first Add records. Add stores
+// the padding grams for each value that it indexes.
 // Search adds no padding to the pattern, so a substring pattern finds the row
 // group of a value that contains it (#125). A stored padding gram can still
 // equal a pattern gram (padding "$", value "abc" stores "$ab"); that only
@@ -43,9 +45,18 @@ func WithPadding(pad string) NGramOption {
 type TrigramIndex struct {
 	Trigrams map[string]*RGSet
 	NumRGs   int
-	N        int
+	// N is the gram size. The first Add call records it, also when that call
+	// skips the value, so a write to N before that call counts. After it, Add,
+	// Search and the query path ignore N (#140). Decode records the stored N.
+	// Encode refuses an N that differs from the record. With no record (no Add
+	// call yet on a struct literal or a hand-filled Trigrams), N is used only
+	// when every stored gram has N characters; else Search returns every row
+	// group and Add stores nothing. On such an index each Search reads the
+	// length of all grams, until one Add or a round trip through a file.
+	N int
 	// Padding is put on each side of each value that Add indexes, repeated
-	// N-1 times, and Add stores the padding grams. Search adds no padding to
+	// size-1 times for the recorded gram size, and Add stores the padding
+	// grams. Search adds no padding to
 	// the pattern, so a substring pattern finds the row group of a value that
 	// contains it (#125). A stored padding gram can still equal a pattern gram
 	// (padding "$", value "abc" stores "$ab"); that only adds candidate row
@@ -53,10 +64,11 @@ type TrigramIndex struct {
 	// pruning weaker.
 	Padding string
 	// MinLength is the character count below which Add skips a value. Add
-	// uses min(MinLength, N), because Search looks up N-character grams, so
-	// a MinLength above N is treated as N and a MinLength at or below N
-	// keeps its behaviour (#132). NewTrigramIndex sets it to N; it is not
-	// encoded, so Decode resets it to N.
+	// uses min(MinLength, size) for the recorded gram size (see N), because
+	// Search looks up grams of that size, so a MinLength above it is treated
+	// as that size and a MinLength at or below it keeps its behaviour (#132).
+	// NewTrigramIndex sets it to N; it is not encoded, so Decode resets it
+	// to N.
 	MinLength int
 	// unicodeToken is Decode's copy of GINIndex.trigramUnicodeToken, the
 	// table version Search must honour; "" means trigramUnicodeVersion. The
@@ -69,6 +81,11 @@ type TrigramIndex struct {
 	// then returns every row group. Encode keeps the guard (see
 	// validateTrigramMinLengthGuards).
 	minLengthUnsafe bool
+	// The gram size record (#140), see gramSizeInUse. gramSize counts only
+	// when gramSizeSet is true and gramSizeUnknown is false.
+	gramSizeSet     bool
+	gramSizeUnknown bool
+	gramSize        int
 }
 
 func NewTrigramIndex(numRGs int, opts ...NGramOption) (*TrigramIndex, error) {
@@ -95,15 +112,45 @@ func MustNewTrigramIndex(numRGs int, opts ...NGramOption) *TrigramIndex {
 	return ti
 }
 
+// gramSizeInUse returns the recorded gram size. With no record it returns N if
+// every stored gram has N characters, and known=false otherwise (#140). It
+// never writes, so Search and Encode may call it concurrently.
+func (ti *TrigramIndex) gramSizeInUse() (n int, known bool) {
+	if ti.gramSizeSet {
+		return ti.gramSize, !ti.gramSizeUnknown
+	}
+	for gram := range ti.Trigrams {
+		if utf8.RuneCountInString(gram) != ti.N {
+			return 0, false
+		}
+	}
+	return ti.N, true
+}
+
+func (ti *TrigramIndex) recordGramSize(n int) {
+	ti.gramSize = n
+	ti.gramSizeSet = true
+}
+
 func (ti *TrigramIndex) Add(value string, rgID int) {
+	// Record before any skip, so a later write to N changes nothing (#140).
+	if !ti.gramSizeSet {
+		n, known := ti.gramSizeInUse()
+		ti.recordGramSize(n)
+		ti.gramSizeUnknown = !known
+	}
+	n := ti.gramSize
+	if n < 1 {
+		return
+	}
 	runes := trigramLowerRunes(value)
-	// Skip only below min(MinLength, N): a value with N or more characters
+	// Skip only below min(MinLength, n): a value with n or more characters
 	// makes grams that Search looks up (#132).
-	if len(runes) < min(ti.MinLength, ti.N) {
+	if len(runes) < min(ti.MinLength, n) {
 		return
 	}
 
-	ngrams := ti.generateNGrams(runes)
+	ngrams := ti.generateNGrams(runes, n)
 	for _, ng := range ngrams {
 		if _, ok := ti.Trigrams[ng]; !ok {
 			ti.Trigrams[ng] = MustNewRGSet(ti.NumRGs)
@@ -125,12 +172,16 @@ func (ti *TrigramIndex) Search(pattern string) *RGSet {
 	if ti.minLengthUnsafe {
 		return AllRGs(ti.NumRGs)
 	}
+	n, _ := ti.gramSizeInUse()
+	if n < 1 {
+		return AllRGs(ti.NumRGs)
+	}
 	runes := trigramLowerRunes(pattern)
-	if len(runes) < ti.N {
+	if len(runes) < n {
 		return AllRGs(ti.NumRGs)
 	}
 
-	ngrams := ti.ngramsOf(runes)
+	ngrams := ngramsOf(runes, n)
 	if len(ngrams) == 0 {
 		return AllRGs(ti.NumRGs)
 	}
@@ -155,32 +206,32 @@ func (ti *TrigramIndex) Search(pattern string) *RGSet {
 }
 
 // generateNGrams returns the grams that Add stores for a value: the grams of
-// the value with Padding repeated N-1 times on each side, or of the value
+// the value with Padding repeated n-1 times on each side, or of the value
 // alone when Padding is empty.
-func (ti *TrigramIndex) generateNGrams(runes []rune) []string {
+func (ti *TrigramIndex) generateNGrams(runes []rune, n int) []string {
 	text := runes
 	if ti.Padding != "" {
-		padRunes := []rune(strings.Repeat(ti.Padding, ti.N-1))
+		padRunes := []rune(strings.Repeat(ti.Padding, n-1))
 		text = make([]rune, 0, len(padRunes)*2+len(runes))
 		text = append(text, padRunes...)
 		text = append(text, runes...)
 		text = append(text, padRunes...)
 	}
-	return ti.ngramsOf(text)
+	return ngramsOf(text, n)
 }
 
-// ngramsOf returns the distinct N-rune windows of text, in order, without
+// ngramsOf returns the distinct n-rune windows of text, in order, without
 // grams that hold only whitespace, or only punctuation and symbol characters.
-func (ti *TrigramIndex) ngramsOf(text []rune) []string {
-	if len(text) < ti.N {
+func ngramsOf(text []rune, n int) []string {
+	if len(text) < n {
 		return nil
 	}
 
 	seen := make(map[string]struct{})
-	result := make([]string, 0, len(text)-ti.N+1)
+	result := make([]string, 0, len(text)-n+1)
 
-	for i := 0; i <= len(text)-ti.N; i++ {
-		gram := string(text[i : i+ti.N])
+	for i := 0; i <= len(text)-n; i++ {
+		gram := string(text[i : i+n])
 
 		if isWhitespaceOnly(gram) || isPunctuationOnly(gram) {
 			continue
