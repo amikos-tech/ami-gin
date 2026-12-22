@@ -2028,19 +2028,23 @@ func validateTrigramMinLengthGuards(idx *GINIndex) error {
 }
 
 // validateTrigramWireLimits refuses a TrigramIndex that writeTrigramIndexes
-// cannot write. That function writes N, the padding length and each gram
-// length in one byte, so a value above 255 or a negative N would wrap
-// silently (#125). It also refuses an N of 0 or 1, which fits in the byte but
-// which Decode rejects. It refuses an N that differs from the gram size of the
-// stored grams, or grams of an unknown size, because Decode would look them up
-// with the written N (#140). It refuses an index that lacks the grams of a row
-// group below the header count: the file does not record that, so the decoded
-// index would prune the row group (#140). It also refuses a bitmap with a
+// cannot write. That function writes N, the padding length and each gram length
+// in one byte, so a value above 255 or a negative N would wrap silently (#125).
+// It also refuses an N of 0 or 1, which fits in the byte but which Decode
+// rejects.
+//
+// It refuses an N that differs from the recorded gram size, or a gram size that
+// is unknown, because queries on the decoded index look grams up with the
+// written N (#140). It refuses an index that lacks the grams of a row group
+// below the header count: the file does not record that, so queries on the
+// decoded index would prune the row group (#140). It refuses a bitmap with a
 // row-group count that is negative or above the header count, because Decode
-// reads each bitmap against the header count; it does not check
-// TrigramIndex.NumRGs. It visits paths in sorted order and reports the smallest
-// bad gram in byte order, so the error is the same on every run. It names
-// lengths, counts and row groups, never gram text.
+// reads each bitmap against the header count. It does not check
+// TrigramIndex.NumRGs.
+//
+// It visits paths in sorted order and reports the smallest bad gram in byte
+// order, so the error is the same on every run. It names lengths, counts and
+// row groups, never gram text.
 func validateTrigramWireLimits(idx *GINIndex) error {
 	const maxWire = math.MaxUint8
 	for _, pathID := range sortedPathIDs(idx.TrigramIndexes) {

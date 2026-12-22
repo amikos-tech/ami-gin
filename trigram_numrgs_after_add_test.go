@@ -10,8 +10,9 @@ import (
 const tnrgRepair = "raise Header.NumRowGroups if the added row groups exist and every other index holds them too, " +
 	"or trim the trigram index to the header count (TrigramIndex.NumRGs, and for each wide bitmap its count and its bits at or above the header count)"
 
-// tnrgHand builds a 5-row-group index with hand-set bitmap counts. No Add call
-// made it, and every gram has N characters.
+// tnrgHand builds a trigram index for 5 row groups with N=3 and hand-set bitmap
+// counts. No Add call made it, so a gram that does not have 3 characters makes
+// its gram size unknown.
 func tnrgHand(counts map[string]int) *TrigramIndex {
 	ti := &TrigramIndex{Trigrams: map[string]*RGSet{}, NumRGs: 5, N: 3, MinLength: 3}
 	for gram, n := range counts {
