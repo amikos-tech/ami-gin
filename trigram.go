@@ -64,8 +64,9 @@ type TrigramIndex struct {
 	// N is the gram size. The first Add call records it, also when that call
 	// skips the value, and Decode records the stored N. A write to N before that
 	// counts. After it, Add, Search and the query path ignore N, and Encode
-	// refuses an N that differs from the record (#140). With a recorded size of
-	// 0 or less, Add stores nothing and Search returns every row group.
+	// refuses an N that differs from the record (#140). Decode drops an index
+	// with a stored gram that does not have N characters (#147). With a recorded
+	// size of 0 or less, Add stores nothing and Search returns every row group.
 	//
 	// An index whose Trigrams were filled by hand, with no Add call and no
 	// Decode, has no record. N then counts only if every stored gram has N
