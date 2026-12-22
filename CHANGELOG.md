@@ -48,6 +48,23 @@
   wrote an N of 0 or 1 as it was, and it wrote any other such value wrapped
   to one byte. `Decode` rejects most such files, and it can read some as
   another N, another padding or with no grams. The wire format stays v11.
+- A write to `TrigramIndex.N` or `TrigramIndex.NumRGs` after `Add` no longer
+  makes queries lose matches (#140). Such a write to these exported fields
+  could make `Search`, `Contains` and `Regex` drop row groups that held a
+  match, and `Encode` could store that loss. Now the first `Add` records the
+  gram size (`Decode` records the stored one), and later writes to `N` are
+  ignored. An index filled without `Add` whose grams do not all have `N`
+  characters returns every row group. A gram size of 0 or less no longer
+  panics. The `NumRGs` guarantee is narrow: a write to it does not change
+  what `Evaluate` returns, but a bare `Search` after it was lowered without a
+  trim of the bitmaps is not covered. `NewBuilder`, `gin-index build` and
+  `BuildFromParquet` are unaffected, unless code writes to these fields of the
+  built index. `Encode` now returns an error for an `N` that differs from the
+  gram size of the stored grams (with a second text when that size is
+  unknown), and for a trigram bitmap whose row-group count is negative or
+  above the header count. Rebuild files that you encoded after a change of
+  `N`. This release does not find them at `Decode`, and a reader upgrade does
+  not repair them. The wire format stays v11.
 - `Decode` of a compressed index (`GINc`) no longer allocates a 64 MiB buffer
   for every index (#109). It sizes the first decompression buffer from the
   zstd frame header, so an index that decodes to 17 KB now allocates well
