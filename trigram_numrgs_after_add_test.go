@@ -294,7 +294,53 @@ func TestTrigramAddThatNumRGsDoesNotAllow(t *testing.T) {
 				tnrgDropped(t, idx, pathID, 4)
 			}
 		})
+
+		// The bitmap of "abc" allows row group 3; the other grams are new.
+		t.Run(fmt.Sprintf("only some grams of a value, NumRGs=%d", numRGs), func(t *testing.T) {
+			idx := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
+			pathID := requirePathID(t, idx, "$.s")
+			ti := idx.TrigramIndexes[pathID]
+			ti.NumRGs = numRGs
+			ti.Add("abcqrst", 3)
+			if !ti.Trigrams["abc"].IsSet(3) {
+				t.Error("Add did not store row group 3 for a gram whose bitmap allows it")
+			}
+			tnrgDropped(t, idx, pathID, 3)
+		})
+
+		t.Run(fmt.Sprintf("no record for an Add that fits or is skipped, NumRGs=%d", numRGs), func(t *testing.T) {
+			idx := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
+			ti := idx.TrigramIndexes[requirePathID(t, idx, "$.s")]
+			ti.NumRGs = numRGs
+			ti.Add("abcd", 3)
+			ti.Add("ab", 3)
+			tnrgRows(t, idx, "abcd", []int{0, 3, 4})
+			ti.NumRGs = 5
+			tnrgRows(t, mustRoundTripIndex(t, idx), "abcd", []int{0, 3, 4})
+		})
 	}
+
+	for _, numRGs := range []int{0, -1} {
+		t.Run(fmt.Sprintf("row group 0, NumRGs=%d", numRGs), func(t *testing.T) {
+			idx := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
+			pathID := requirePathID(t, idx, "$.s")
+			ti := idx.TrigramIndexes[pathID]
+			ti.NumRGs = numRGs
+			ti.Add("qrst", 0)
+			tnrgDropped(t, idx, pathID, 0)
+		})
+	}
+
+	t.Run("a later Add that fits keeps the record", func(t *testing.T) {
+		ti := tpelNew(t)
+		ti.NumRGs = 2
+		ti.Add("qrst", 4)
+		ti.NumRGs = 5
+		// This stores "qrs" for row group 4, but "rst" still lacks it.
+		ti.Add("qrsz", 4)
+		idx, pathID := tpelIndex(t, ti)
+		tnrgDropped(t, idx, pathID, 4)
+	})
 
 	t.Run("the lowest row group is kept", func(t *testing.T) {
 		for _, order := range [][]int{{4, 3}, {3, 4}} {
