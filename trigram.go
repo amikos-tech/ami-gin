@@ -156,9 +156,9 @@ func (ti *TrigramIndex) gramSizeInUse() (n int, known bool) {
 	return ti.N, true
 }
 
-func (ti *TrigramIndex) recordGramSize(n int) {
-	ti.gramSize = n
-	ti.gramSizeSet = true
+// recordGramSize takes what gramSizeInUse returns: n is 0 when known is false.
+func (ti *TrigramIndex) recordGramSize(n int, known bool) {
+	ti.gramSizeSet, ti.gramSizeUnknown, ti.gramSize = true, !known, n
 }
 
 // noteDroppedRG records that Add could not store a gram for rgID, and keeps the
@@ -174,17 +174,16 @@ func (ti *TrigramIndex) noteDroppedRG(rgID int) {
 }
 
 // incompleteWithin reports whether Add could not store a gram for one of the
-// first numRGs row groups, so that an absent gram proves nothing (#140).
-func (ti *TrigramIndex) incompleteWithin(numRGs int) bool {
-	return ti.rgDropped && int64(ti.minDroppedRG) < int64(numRGs)
+// first numRGs row groups, so that an absent gram proves nothing (#140). It
+// takes an int64, because a header count can be above a 32-bit int.
+func (ti *TrigramIndex) incompleteWithin(numRGs int64) bool {
+	return ti.rgDropped && int64(ti.minDroppedRG) < numRGs
 }
 
 func (ti *TrigramIndex) Add(value string, rgID int) {
 	// Record before any skip, so a later write to N changes nothing (#140).
 	if !ti.gramSizeSet {
-		n, known := ti.gramSizeInUse()
-		ti.recordGramSize(n)
-		ti.gramSizeUnknown = !known
+		ti.recordGramSize(ti.gramSizeInUse())
 	}
 	n := ti.gramSize
 	if n < 1 {
@@ -232,37 +231,38 @@ func (ti *TrigramIndex) Search(pattern string) *RGSet {
 // that holds no stored bitmap. The query path passes the header count, so a
 // write to NumRGs does not change its answers (#140). It does not write to ti.
 func (ti *TrigramIndex) searchWithin(pattern string, numRGs int) *RGSet {
+	numRGs = max(numRGs, 0) // AllRGs panics on a negative count (#140).
 	// Grams written with unknown tables cannot be matched safely.
 	if !trigramUnicodeTokenSupported(ti.unicodeToken) {
-		return allRGsWithin(numRGs)
+		return AllRGs(numRGs)
 	}
 	// The writer skipped terms, so absent grams prove nothing (#111).
 	if ti.minLengthUnsafe {
-		return allRGsWithin(numRGs)
+		return AllRGs(numRGs)
 	}
 	// Add could not store some grams, so absent grams prove nothing (#140).
-	if ti.incompleteWithin(numRGs) {
-		return allRGsWithin(numRGs)
+	if ti.incompleteWithin(int64(numRGs)) {
+		return AllRGs(numRGs)
 	}
 	n, _ := ti.gramSizeInUse()
 	if n < 1 {
-		return allRGsWithin(numRGs)
+		return AllRGs(numRGs)
 	}
 	runes := trigramLowerRunes(pattern)
 	if len(runes) < n {
-		return allRGsWithin(numRGs)
+		return AllRGs(numRGs)
 	}
 
 	ngrams := ngramsOf(runes, n)
 	if len(ngrams) == 0 {
-		return allRGsWithin(numRGs)
+		return AllRGs(numRGs)
 	}
 
 	var result *RGSet
 	for _, ng := range ngrams {
 		rgSet, ok := ti.Trigrams[ng]
 		if !ok {
-			return noRGsWithin(numRGs)
+			return RGSetFromRoaring(roaring.New(), numRGs) // NoRGs panics on 0.
 		}
 		if result == nil {
 			result = rgSet.Clone()
@@ -275,22 +275,6 @@ func (ti *TrigramIndex) searchWithin(pattern string, numRGs int) *RGSet {
 	}
 
 	return result
-}
-
-// allRGsWithin and noRGsWithin give an empty set for a count of 0 or less.
-// NoRGs panics on such a count, and AllRGs panics on a negative one (#140).
-func allRGsWithin(n int) *RGSet {
-	if n <= 0 {
-		return RGSetFromRoaring(roaring.New(), 0)
-	}
-	return AllRGs(n)
-}
-
-func noRGsWithin(n int) *RGSet {
-	if n <= 0 {
-		return RGSetFromRoaring(roaring.New(), 0)
-	}
-	return NoRGs(n)
 }
 
 // generateNGrams returns the grams that Add stores for a value: the grams of

@@ -46,6 +46,15 @@ func tnaaEncodeError(t *testing.T, idx *GINIndex, want ...string) string {
 	return err.Error()
 }
 
+// tnaaBuilt builds the index of tmlDocs and returns the trigram index of "$.s"
+// and its path ID.
+func tnaaBuilt(t *testing.T) (*GINIndex, *TrigramIndex, uint16) {
+	t.Helper()
+	idx := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
+	pathID := requirePathID(t, idx, "$.s")
+	return idx, idx.TrigramIndexes[pathID], pathID
+}
+
 func tnaaPredicates(t *testing.T, idx *GINIndex) {
 	t.Helper()
 	for _, p := range []Predicate{
@@ -53,7 +62,7 @@ func tnaaPredicates(t *testing.T, idx *GINIndex) {
 		Regex("$.s", "abcd.*"),
 		Regex("$.s", "abc.*"),
 	} {
-		requirePredicateResult(t, idx, []Predicate{p}, []int{0, 4}, fmt.Sprintf("%v %v", p.Operator, p.Value))
+		requireRows(t, idx, p, []int{0, 4})
 	}
 }
 
@@ -131,8 +140,8 @@ func TestTrigramNFirstAddCallRecordsSize(t *testing.T) {
 }
 
 func TestTrigramNChangedAfterAddContainsAndRegex(t *testing.T) {
-	idx := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
-	idx.TrigramIndexes[requirePathID(t, idx, "$.s")].N = 4
+	idx, ti, _ := tnaaBuilt(t)
+	ti.N = 4
 	tnaaPredicates(t, idx)
 }
 
@@ -297,10 +306,7 @@ func TestTrigramEncodeRejectsChangedN(t *testing.T) {
 }
 
 func TestTrigramEncodeSizeErrorBeforeGuardError(t *testing.T) {
-	idx, err := Decode(buildLegacyTrigramMinLengthEncoded(t, DefaultConfig(), 5, tmlDocs))
-	if err != nil {
-		t.Fatalf("Decode() error = %v", err)
-	}
+	idx := tmlLoadLegacy(t)
 	idx.TrigramIndexes[requirePathID(t, idx, "$.s")].N = 5
 	msg := tnaaEncodeError(t, idx, "N=5", "gram size of 3")
 	if strings.Contains(msg, "TrigramMinLength") {

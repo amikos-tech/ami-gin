@@ -1862,7 +1862,7 @@ func readTrigramIndexes(r io.Reader, idx *GINIndex) error {
 			return err
 		}
 		// A later Add keeps the stored size, not a changed N (#140).
-		ti.recordGramSize(int(n))
+		ti.recordGramSize(int(n), true)
 		var numTrigrams uint32
 		if err := binary.Read(r, binary.LittleEndian, &numTrigrams); err != nil {
 			return errors.Wrapf(ErrInvalidFormat, "read trigram index trigram count: %v", err)
@@ -2070,9 +2070,7 @@ func validateTrigramWireLimits(idx *GINIndex) error {
 			return errors.Errorf("trigram index for path ID %d has N=%d, but the first Add or Decode recorded a gram size of %d; %s",
 				pathID, ti.N, size, repair)
 		}
-		// This is incompleteWithin without a cast of the header count, which
-		// can be negative where int has 32 bits.
-		if ti.rgDropped && ti.minDroppedRG < idx.Header.NumRowGroups {
+		if ti.incompleteWithin(int64(idx.Header.NumRowGroups)) {
 			return errors.Errorf("trigram index for path ID %d can lack grams for row group %d, because TrigramIndex.NumRGs "+
 				"or the bitmap count did not allow it at an earlier Add; a repeated Add does not clear this; build the index again", pathID, ti.minDroppedRG)
 		}
@@ -2081,32 +2079,31 @@ func validateTrigramWireLimits(idx *GINIndex) error {
 				pathID, len(ti.Padding), maxWire)
 		}
 		var worst, wideGram string
-		var wideCount int
-		var wide bool
+		var wide *RGSet
 		for gram, rgSet := range ti.Trigrams {
 			if len(gram) > maxWire && (worst == "" || gram < worst) {
 				worst = gram
 			}
 			// Compare the full count: a cast to uint32 turns 1<<32 into 0.
 			if rgSet != nil && (rgSet.NumRGs < 0 || uint64(rgSet.NumRGs) > uint64(idx.Header.NumRowGroups)) &&
-				(!wide || gram < wideGram) {
-				wide, wideGram, wideCount = true, gram, rgSet.NumRGs
+				(wide == nil || gram < wideGram) {
+				wide, wideGram = rgSet, gram
 			}
 		}
 		if worst != "" {
 			return errors.Errorf("trigram index for path ID %d has a gram of %d bytes, want at most %d",
 				pathID, len(worst), maxWire)
 		}
-		if wide && wideCount < 0 {
+		if wide != nil && wide.NumRGs < 0 {
 			return errors.Errorf("trigram index for path ID %d has a bitmap with a row-group count of %d, want 0 to %d; "+
-				"build the index again", pathID, wideCount, idx.Header.NumRowGroups)
+				"build the index again", pathID, wide.NumRGs, idx.Header.NumRowGroups)
 		}
-		if wide {
+		if wide != nil {
 			return errors.Errorf("trigram index for path ID %d has a bitmap with a row-group count of %d, "+
 				"but the index header has %d row groups; raise Header.NumRowGroups if the added row groups exist "+
 				"and every other index holds them too, or trim the trigram index to the header count "+
 				"(TrigramIndex.NumRGs, and for each wide bitmap its count and its bits at or above the header count)",
-				pathID, wideCount, idx.Header.NumRowGroups)
+				pathID, wide.NumRGs, idx.Header.NumRowGroups)
 		}
 	}
 	return nil

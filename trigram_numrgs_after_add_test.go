@@ -25,20 +25,15 @@ func tnrgHand(counts map[string]int) *TrigramIndex {
 }
 
 func TestTrigramEvaluateIgnoresNumRGsWrite(t *testing.T) {
-	require := func(t *testing.T, idx *GINIndex, p Predicate, want []int) {
-		t.Helper()
-		requirePredicateResult(t, idx, []Predicate{p}, want, fmt.Sprintf("%v %v", p.Operator, p.Value))
-	}
-
 	for _, numRGs := range []int{2, 0, -1, 100} {
 		t.Run(fmt.Sprintf("NumRGs=%d", numRGs), func(t *testing.T) {
-			idx := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
-			idx.TrigramIndexes[requirePathID(t, idx, "$.s")].NumRGs = numRGs
-			require(t, idx, Contains("$.s", "ab"), tmlAllRGs)
-			require(t, idx, Regex("$.s", `\.\.\.`), tmlAllRGs)
-			require(t, idx, Contains("$.s", "abcd"), []int{0, 4})
+			idx, ti, _ := tnaaBuilt(t)
+			ti.NumRGs = numRGs
+			requireRows(t, idx, Contains("$.s", "ab"), tmlAllRGs)
+			requireRows(t, idx, Regex("$.s", `\.\.\.`), tmlAllRGs)
+			requireRows(t, idx, Contains("$.s", "abcd"), []int{0, 4})
 			if numRGs == 0 {
-				require(t, idx, Contains("$.s", "qqqq"), []int{})
+				requireRows(t, idx, Contains("$.s", "qqqq"), []int{})
 			}
 		})
 	}
@@ -52,13 +47,7 @@ func TestTrigramEvaluateIgnoresNumRGsWrite(t *testing.T) {
 		{"foreign unicode token", "$.v", "hello", func(t *testing.T) *GINIndex {
 			return decodeWithTrigramToken(t, trigramUnicodeForeignToken)
 		}},
-		{"unsafe minimum length", "$.s", "abcd", func(t *testing.T) *GINIndex {
-			idx, err := Decode(buildLegacyTrigramMinLengthEncoded(t, DefaultConfig(), 5, tmlDocs))
-			if err != nil {
-				t.Fatalf("Decode() error = %v", err)
-			}
-			return idx
-		}},
+		{"unsafe minimum length", "$.s", "abcd", tmlLoadLegacy},
 		{"unknown gram size", "$.s", "abcd", func(t *testing.T) *GINIndex {
 			idx, _ := tpelIndex(t, tnrgHand(map[string]int{"abc": 5, "wxyz": 5}))
 			return idx
@@ -77,8 +66,8 @@ func TestTrigramEvaluateIgnoresNumRGsWrite(t *testing.T) {
 			all := AllRGs(int(idx.Header.NumRowGroups)).ToSlice()
 			for _, numRGs := range []int{1, 0, -1} {
 				idx.TrigramIndexes[requirePathID(t, idx, tc.path)].NumRGs = numRGs
-				require(t, idx, Contains(tc.path, tc.literal), all)
-				require(t, idx, Regex(tc.path, tc.literal+".*"), all)
+				requireRows(t, idx, Contains(tc.path, tc.literal), all)
+				requireRows(t, idx, Regex(tc.path, tc.literal+".*"), all)
 			}
 		})
 	}
@@ -186,7 +175,7 @@ func TestTrigramEncodeRejectsWideBitmap(t *testing.T) {
 			{EQ("$.s", "abcdxy"), []int{5}},
 			{IsNotNull("$.s"), []int{0, 1, 2, 3, 4, 5}},
 		} {
-			requirePredicateResult(t, decoded, []Predicate{tc.p}, tc.want, fmt.Sprintf("%v %v", tc.p.Operator, tc.p.Value))
+			requireRows(t, decoded, tc.p, tc.want)
 		}
 	})
 
@@ -235,9 +224,7 @@ func TestTrigramEncodeRejectsWideBitmap(t *testing.T) {
 func tnrgRows(t *testing.T, idx *GINIndex, literal string, want []int) {
 	t.Helper()
 	for _, p := range []Predicate{Contains("$.s", literal), Regex("$.s", literal+".*")} {
-		if got := idx.Evaluate([]Predicate{p}).ToSlice(); fmt.Sprint(got) != fmt.Sprint(want) {
-			t.Errorf("%v %v = %v, want %v", p.Operator, p.Value, got, want)
-		}
+		tmlRows(t, idx, p, want, "after Add")
 	}
 }
 
@@ -283,9 +270,7 @@ func TestTrigramAddThatNumRGsDoesNotAllow(t *testing.T) {
 
 		t.Run(fmt.Sprintf("builder index, NumRGs=%d", numRGs), func(t *testing.T) {
 			for _, setBack := range []bool{false, true} {
-				idx := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
-				pathID := requirePathID(t, idx, "$.s")
-				ti := idx.TrigramIndexes[pathID]
+				idx, ti, pathID := tnaaBuilt(t)
 				ti.NumRGs = numRGs
 				ti.Add("qrst", 4)
 				if setBack {
@@ -297,9 +282,7 @@ func TestTrigramAddThatNumRGsDoesNotAllow(t *testing.T) {
 
 		// The bitmap of "abc" allows row group 3; the other grams are new.
 		t.Run(fmt.Sprintf("only some grams of a value, NumRGs=%d", numRGs), func(t *testing.T) {
-			idx := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
-			pathID := requirePathID(t, idx, "$.s")
-			ti := idx.TrigramIndexes[pathID]
+			idx, ti, pathID := tnaaBuilt(t)
 			ti.NumRGs = numRGs
 			ti.Add("abcqrst", 3)
 			if !ti.Trigrams["abc"].IsSet(3) {
@@ -309,8 +292,7 @@ func TestTrigramAddThatNumRGsDoesNotAllow(t *testing.T) {
 		})
 
 		t.Run(fmt.Sprintf("no record for an Add that fits or is skipped, NumRGs=%d", numRGs), func(t *testing.T) {
-			idx := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
-			ti := idx.TrigramIndexes[requirePathID(t, idx, "$.s")]
+			idx, ti, _ := tnaaBuilt(t)
 			ti.NumRGs = numRGs
 			ti.Add("abcd", 3)
 			ti.Add("ab", 3)
@@ -322,9 +304,7 @@ func TestTrigramAddThatNumRGsDoesNotAllow(t *testing.T) {
 
 	for _, numRGs := range []int{0, -1} {
 		t.Run(fmt.Sprintf("row group 0, NumRGs=%d", numRGs), func(t *testing.T) {
-			idx := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
-			pathID := requirePathID(t, idx, "$.s")
-			ti := idx.TrigramIndexes[pathID]
+			idx, ti, pathID := tnaaBuilt(t)
 			ti.NumRGs = numRGs
 			ti.Add("qrst", 0)
 			tnrgDropped(t, idx, pathID, 0)
@@ -356,18 +336,16 @@ func TestTrigramAddThatNumRGsDoesNotAllow(t *testing.T) {
 
 	t.Run("header raised above NumRGs", func(t *testing.T) {
 		for _, value := range []string{"qrst", "abcd"} {
-			idx := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
-			pathID := requirePathID(t, idx, "$.s")
+			idx, ti, pathID := tnaaBuilt(t)
 			idx.Header.NumRowGroups = 7
-			idx.TrigramIndexes[pathID].Add(value, 5)
+			ti.Add(value, 5)
 			tnrgDropped(t, idx, pathID, 5)
 		}
 	})
 
 	t.Run("decoded index with a count of 0", func(t *testing.T) {
-		built := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
-		pathID := requirePathID(t, built, "$.s")
-		built.TrigramIndexes[pathID].NumRGs = 0
+		built, ti, pathID := tnaaBuilt(t)
+		ti.NumRGs = 0
 		idx := mustRoundTripIndex(t, built)
 		idx.TrigramIndexes[pathID].Add("qrst", 2)
 		tnrgDropped(t, idx, pathID, 2)
@@ -381,8 +359,7 @@ func TestTrigramAddThatNumRGsDoesNotAllow(t *testing.T) {
 			rgIDs = append(rgIDs, int(wide))
 		}
 		for _, rgID := range rgIDs {
-			idx := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
-			ti := idx.TrigramIndexes[requirePathID(t, idx, "$.s")]
+			idx, ti, _ := tnaaBuilt(t)
 			ti.Add("abcd", rgID)
 			ti.Add("qrst", rgID)
 			ti.NumRGs = 0
