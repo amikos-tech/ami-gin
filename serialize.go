@@ -2032,11 +2032,14 @@ func validateTrigramMinLengthGuards(idx *GINIndex) error {
 // silently (#125). It also refuses an N of 0 or 1, which fits in the byte but
 // which Decode rejects. It refuses an N that differs from the gram size of the
 // stored grams, or grams of an unknown size, because Decode would look them up
-// with the written N (#140). It also refuses a bitmap with a row-group count
-// that is negative or above the header count, because Decode reads each bitmap
-// against the header count; it does not check TrigramIndex.NumRGs. It visits
-// paths in sorted order and reports the smallest bad gram in byte order, so the
-// error is the same on every run. It names lengths and counts, never gram text.
+// with the written N (#140). It refuses an index that lacks the grams of a row
+// group below the header count: the file does not record that, so the decoded
+// index would prune the row group (#140). It also refuses a bitmap with a
+// row-group count that is negative or above the header count, because Decode
+// reads each bitmap against the header count; it does not check
+// TrigramIndex.NumRGs. It visits paths in sorted order and reports the smallest
+// bad gram in byte order, so the error is the same on every run. It names
+// lengths, counts and row groups, never gram text.
 func validateTrigramWireLimits(idx *GINIndex) error {
 	const maxWire = math.MaxUint8
 	for _, pathID := range sortedPathIDs(idx.TrigramIndexes) {
@@ -2055,6 +2058,12 @@ func validateTrigramWireLimits(idx *GINIndex) error {
 		if size != ti.N {
 			return errors.Errorf("trigram index for path ID %d has N=%d, but its grams were stored with a gram size of %d; "+
 				"N must not change after the first Add", pathID, ti.N, size)
+		}
+		// This is incompleteWithin without a cast of the header count, which
+		// can be negative where int has 32 bits.
+		if ti.rgDropped && ti.minDroppedRG < idx.Header.NumRowGroups {
+			return errors.Errorf("trigram index for path ID %d lacks grams for row group %d, because TrigramIndex.NumRGs "+
+				"or the bitmap count did not allow it at Add; build the index again", pathID, ti.minDroppedRG)
 		}
 		if len(ti.Padding) > maxWire {
 			return errors.Errorf("trigram index for path ID %d has a padding of %d bytes, want at most %d",

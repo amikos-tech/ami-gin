@@ -188,3 +188,134 @@ func TestTrigramEncodeRejectsWideBitmap(t *testing.T) {
 		}
 	})
 }
+
+// tnrgRows requires that Contains and Regex for literal on "$.s" return want.
+func tnrgRows(t *testing.T, idx *GINIndex, literal string, want []int) {
+	t.Helper()
+	for _, p := range []Predicate{Contains("$.s", literal), Regex("$.s", literal+".*")} {
+		if got := idx.Evaluate([]Predicate{p}).ToSlice(); fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("%v %v = %v, want %v", p.Operator, p.Value, got, want)
+		}
+	}
+}
+
+// tnrgDropped requires that the index with path ID pathID answers queries with
+// every row group, and that Encode names the missing row group and no gram.
+func tnrgDropped(t *testing.T, idx *GINIndex, pathID uint16, rgID int) {
+	t.Helper()
+	all := AllRGs(int(idx.Header.NumRowGroups)).ToSlice()
+	for _, literal := range []string{"qrst", "abcd", "nope"} {
+		tnrgRows(t, idx, literal, all)
+	}
+	msg := tnaaEncodeError(t, idx, fmt.Sprintf("path ID %d lacks grams for row group %d,", pathID, rgID),
+		"build the index again")
+	for _, gram := range []string{"qrs", "rst"} {
+		if strings.Contains(msg, gram) {
+			t.Errorf("error %q contains gram text", msg)
+		}
+	}
+}
+
+func TestTrigramAddThatNumRGsDoesNotAllow(t *testing.T) {
+	for _, numRGs := range []int{2, 0, -1} {
+		for _, stored := range []bool{false, true} {
+			for _, setBack := range []bool{false, true} {
+				t.Run(fmt.Sprintf("NumRGs=%d,stored=%v,setBack=%v", numRGs, stored, setBack), func(t *testing.T) {
+					ti := tpelNew(t)
+					ti.Add("abcd", 0)
+					if stored {
+						// Bitmaps with a count of 2 for the grams of "qrst".
+						ti.NumRGs = 2
+						ti.Add("qrst", 1)
+					}
+					ti.NumRGs = numRGs
+					ti.Add("qrst", 4)
+					if setBack {
+						ti.NumRGs = 5
+					}
+					idx, pathID := tpelIndex(t, ti)
+					tnrgDropped(t, idx, pathID, 4)
+				})
+			}
+		}
+
+		t.Run(fmt.Sprintf("builder index, NumRGs=%d", numRGs), func(t *testing.T) {
+			for _, setBack := range []bool{false, true} {
+				idx := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
+				pathID := requirePathID(t, idx, "$.s")
+				ti := idx.TrigramIndexes[pathID]
+				ti.NumRGs = numRGs
+				ti.Add("qrst", 4)
+				if setBack {
+					ti.NumRGs = 5
+				}
+				tnrgDropped(t, idx, pathID, 4)
+			}
+		})
+	}
+
+	t.Run("the lowest row group is kept", func(t *testing.T) {
+		for _, order := range [][]int{{4, 3}, {3, 4}} {
+			ti := tpelNew(t)
+			ti.NumRGs = 2
+			for _, rgID := range order {
+				ti.Add("qrst", rgID)
+			}
+			idx, pathID := tpelIndex(t, ti)
+			tnrgDropped(t, idx, pathID, 3)
+		}
+	})
+
+	t.Run("header raised above NumRGs", func(t *testing.T) {
+		for _, value := range []string{"qrst", "abcd"} {
+			idx := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
+			pathID := requirePathID(t, idx, "$.s")
+			idx.Header.NumRowGroups = 7
+			idx.TrigramIndexes[pathID].Add(value, 5)
+			tnrgDropped(t, idx, pathID, 5)
+		}
+	})
+
+	t.Run("decoded index with a count of 0", func(t *testing.T) {
+		built := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
+		pathID := requirePathID(t, built, "$.s")
+		built.TrigramIndexes[pathID].NumRGs = 0
+		idx := mustRoundTripIndex(t, built)
+		idx.TrigramIndexes[pathID].Add("qrst", 2)
+		tnrgDropped(t, idx, pathID, 2)
+	})
+
+	t.Run("no effect for a row group that the index does not have", func(t *testing.T) {
+		rgIDs := []int{5, 7, -1}
+		if strconv.IntSize == 64 {
+			// A uint32 cast of this row group is 0.
+			wide := uint64(1) << 32
+			rgIDs = append(rgIDs, int(wide))
+		}
+		for _, rgID := range rgIDs {
+			idx := buildTrigramUnicodeIndex(t, DefaultConfig(), tmlDocs)
+			ti := idx.TrigramIndexes[requirePathID(t, idx, "$.s")]
+			ti.Add("abcd", rgID)
+			ti.Add("qrst", rgID)
+			ti.NumRGs = 0
+			ti.Add("wxyz", rgID)
+			tnrgRows(t, idx, "abcd", []int{0, 4})
+			tnrgRows(t, idx, "qrst", []int{})
+			tnrgRows(t, idx, "wxyz", []int{})
+			tnrgRows(t, mustRoundTripIndex(t, idx), "abcd", []int{0, 4})
+		}
+	})
+
+	t.Run("bare Search", func(t *testing.T) {
+		ti := MustNewTrigramIndex(5)
+		ti.Add("abcd", 0)
+		ti.NumRGs = 2
+		ti.Add("qrst", 4)
+		// Row group 4 is not in the range that this Search answers for.
+		tnaaSearch(t, ti, "abcd", []int{0})
+		tnaaSearch(t, ti, "nope", []int{})
+		ti.NumRGs = 5
+		tnaaSearch(t, ti, "qrst", tmlAllRGs)
+		tnaaSearch(t, ti, "abcd", tmlAllRGs)
+	})
+}

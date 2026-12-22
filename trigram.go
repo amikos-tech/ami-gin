@@ -1,6 +1,7 @@
 package gin
 
 import (
+	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -45,13 +46,19 @@ func WithPadding(pad string) NGramOption {
 
 type TrigramIndex struct {
 	Trigrams map[string]*RGSet
-	// NumRGs is the row-group count for new bitmaps and for the answers of
-	// Search. A write to it does not change what GINIndex.Evaluate returns
-	// (#140). A bare Search answers within NumRGs, so lowering it without a
-	// trim of each bitmap in Trigrams is not covered and loses row groups.
-	// After a raise, Add widens a stored bitmap when the row group needs it,
-	// and Encode then refuses a count above the header count. With 0 or less,
-	// Add stores no new gram.
+	// NumRGs is the row-group count that Add gives a new bitmap, and that
+	// Search uses for an answer that holds no stored bitmap. A write alone does
+	// not change what GINIndex.Evaluate returns (#140). After a raise, Add
+	// widens a stored bitmap when the row group needs it. Encode refuses a
+	// bitmap count above the header count.
+	//
+	// When Add gets a row group that the count does not allow, it cannot store
+	// the grams, and the index remembers the row group. Queries that cover that
+	// row group then return every row group, and Encode refuses the index,
+	// until it is built again.
+	//
+	// A bare Search after NumRGs was lowered, with no trim of each bitmap in
+	// Trigrams, is not covered and can lose row groups.
 	NumRGs int
 	// N is the gram size. The first Add call records it, also when that call
 	// skips the value, so a write to N before that call counts. After it, Add,
@@ -93,7 +100,11 @@ type TrigramIndex struct {
 	// when gramSizeSet is true and gramSizeUnknown is false.
 	gramSizeSet     bool
 	gramSizeUnknown bool
-	gramSize        int
+	// rgDropped and minDroppedRG record the lowest row group whose grams Add
+	// could not store (#140), see incompleteWithin.
+	rgDropped    bool
+	minDroppedRG uint32
+	gramSize     int
 }
 
 func NewTrigramIndex(numRGs int, opts ...NGramOption) (*TrigramIndex, error) {
@@ -140,6 +151,24 @@ func (ti *TrigramIndex) recordGramSize(n int) {
 	ti.gramSizeSet = true
 }
 
+// noteDroppedRG records that Add could not store a gram for rgID, and keeps the
+// lowest such row group. Header counts are uint32, so no index has a row group
+// that is negative or above that range.
+func (ti *TrigramIndex) noteDroppedRG(rgID int) {
+	if rgID < 0 || uint64(rgID) > math.MaxUint32 {
+		return
+	}
+	if dropped := uint32(rgID); !ti.rgDropped || dropped < ti.minDroppedRG {
+		ti.rgDropped, ti.minDroppedRG = true, dropped
+	}
+}
+
+// incompleteWithin reports whether Add could not store a gram for one of the
+// first numRGs row groups, so that an absent gram proves nothing (#140).
+func (ti *TrigramIndex) incompleteWithin(numRGs int) bool {
+	return ti.rgDropped && int64(ti.minDroppedRG) < int64(numRGs)
+}
+
 func (ti *TrigramIndex) Add(value string, rgID int) {
 	// Record before any skip, so a later write to N changes nothing (#140).
 	if !ti.gramSizeSet {
@@ -164,6 +193,7 @@ func (ti *TrigramIndex) Add(value string, rgID int) {
 		if !ok {
 			// An RGSet needs at least one row group.
 			if ti.NumRGs <= 0 {
+				ti.noteDroppedRG(rgID)
 				continue
 			}
 			rgSet = MustNewRGSet(ti.NumRGs)
@@ -171,6 +201,9 @@ func (ti *TrigramIndex) Add(value string, rgID int) {
 		} else if rgID >= rgSet.NumRGs && rgID >= 0 && rgID < ti.NumRGs {
 			// NumRGs was raised after this bitmap was made (#140).
 			rgSet.NumRGs = ti.NumRGs
+		}
+		if rgID >= rgSet.NumRGs {
+			ti.noteDroppedRG(rgID) // Set ignores this row group.
 		}
 		rgSet.Set(rgID)
 	}
@@ -194,6 +227,10 @@ func (ti *TrigramIndex) searchWithin(pattern string, numRGs int) *RGSet {
 	}
 	// The writer skipped terms, so absent grams prove nothing (#111).
 	if ti.minLengthUnsafe {
+		return allRGsWithin(numRGs)
+	}
+	// Add could not store some grams, so absent grams prove nothing (#140).
+	if ti.incompleteWithin(numRGs) {
 		return allRGsWithin(numRGs)
 	}
 	n, _ := ti.gramSizeInUse()
