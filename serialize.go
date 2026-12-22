@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/RoaringBitmap/roaring/v2"
 	"github.com/klauspost/compress/zstd"
@@ -621,6 +622,10 @@ func encodeWithLevel(idx *GINIndex, level CompressionLevel, profile EncoderProfi
 // Decode deserializes an index, validates cross-structure path references, and
 // canonicalizes supported JSONPath spellings in PathDirectory while rebuilding
 // derived lookup state. It delegates to DecodeContext with context.Background().
+//
+// Decode drops the trigram index of a path when a stored gram does not have
+// TrigramIndex.N characters (#147). Contains and Regex on that path then return
+// every row group, and TrigramIndexes has no entry for it.
 func Decode(data []byte) (*GINIndex, error) {
 	return DecodeContext(context.Background(), data)
 }
@@ -764,6 +769,8 @@ func decodeCore(data []byte) (*GINIndex, error) {
 	if err := idx.rebuildPathLookup(); err != nil {
 		return nil, errors.Wrap(err, "rebuild path lookup")
 	}
+	// After the path checks, so that they still see every trigram section.
+	dropUnknownGramSizeIndexes(idx)
 	if err := idx.rebuildRepresentationLookup(); err != nil {
 		return nil, errors.Wrap(err, "rebuild representation lookup")
 	}
@@ -1821,6 +1828,10 @@ func writeTrigramIndexes(w io.Writer, idx *GINIndex) error {
 	return nil
 }
 
+// readTrigramIndexes reads the trigram index of each path. It records an unknown
+// gram size when a gram does not have N characters: N was changed after Add, so
+// a lookup of N-character grams could lose row groups (#147). Decode drops such
+// an index with dropUnknownGramSizeIndexes.
 func readTrigramIndexes(r io.Reader, idx *GINIndex) error {
 	var numPaths uint32
 	if err := binary.Read(r, binary.LittleEndian, &numPaths); err != nil {
@@ -1879,6 +1890,9 @@ func readTrigramIndexes(r io.Reader, idx *GINIndex) error {
 			if _, err := io.ReadFull(r, trigramBytes); err != nil {
 				return errors.Wrapf(ErrInvalidFormat, "read trigram index trigram bytes: %v", err)
 			}
+			if utf8.RuneCount(trigramBytes) != int(n) {
+				ti.recordGramSize(0, false)
+			}
 			rgSet, err := readRGSet(r, idx.Header.NumRowGroups)
 			if err != nil {
 				return err
@@ -1888,6 +1902,17 @@ func readTrigramIndexes(r io.Reader, idx *GINIndex) error {
 		idx.TrigramIndexes[pathID] = ti
 	}
 	return nil
+}
+
+// dropUnknownGramSizeIndexes removes each trigram index that readTrigramIndexes
+// could not match to its N. Contains and Regex return every row group for a path
+// without a trigram index, and Encode accepts the index (#147).
+func dropUnknownGramSizeIndexes(idx *GINIndex) {
+	for pathID, ti := range idx.TrigramIndexes {
+		if ti.gramSizeUnknown {
+			delete(idx.TrigramIndexes, pathID)
+		}
+	}
 }
 
 func writeHyperLogLogs(w io.Writer, idx *GINIndex) error {

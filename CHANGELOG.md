@@ -79,10 +79,23 @@
   `NewBuilder`, `gin-index build` and `BuildFromParquet` are unaffected, unless
   code writes to these fields of the built index. Rebuild files that you
   encoded after a change of `N`, or after a change of `NumRGs` that was
-  followed by an `Add`: queries on them can lose matches. `Decode` does not
-  find the files that lose matches with no signal (it already rejects a
+  followed by an `Add`: queries on them can lose matches. `Decode` finds only
+  some of the files with a changed `N` (see the #147 entry) and none of the
+  files with grams lost after a change of `NumRGs` (it already rejects a
   bitmap count above the header count), and a reader upgrade does not repair
   them. The wire format stays v11.
+- `Decode` now finds files that hold trigrams of another size than the stored
+  `N` (#147). Code before the #140 fix could write such a file after a change
+  of `TrigramIndex.N`, and `Contains` and `Regex` on it lost row groups with no
+  signal. `Decode` now drops the trigram index of each such path:
+  `TrigramIndexes` has no entry for it, and `Contains` and `Regex` on it return
+  every row group. Other predicates and other paths keep pruning. `Encode` and
+  `gin-index extract` accept the decoded index, and the file that they write is
+  also safe for older v11 readers. The check cannot find a file in which a value
+  too short for an earlier, larger `N` stored no gram, if all stored grams have
+  `N` characters. Rebuild each file that you encoded after a change of `N`.
+  `NewBuilder`, `gin-index build` and `BuildFromParquet` never write such
+  files. The wire format stays v11.
 - `Decode` of a compressed index (`GINc`) no longer allocates a 64 MiB buffer
   for every index (#109). It sizes the first decompression buffer from the
   zstd frame header, so an index that decodes to 17 KB now allocates well
