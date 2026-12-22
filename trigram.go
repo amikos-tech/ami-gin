@@ -1,8 +1,11 @@
 package gin
 
 import (
+	"math"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/RoaringBitmap/roaring/v2"
 	"github.com/pkg/errors"
 )
 
@@ -27,12 +30,12 @@ func WithN(n int) NGramOption {
 }
 
 // WithPadding sets the padding that Add puts on each side of a value, repeated
-// N-1 times. Add stores the padding grams for each value that it indexes.
-// Search adds no padding to the pattern, so a substring pattern finds the row
-// group of a value that contains it (#125). A stored padding gram can still
-// equal a pattern gram (padding "$", value "abc" stores "$ab"); that only
-// adds candidate row groups. A padding that also occurs in the data or in
-// patterns makes pruning weaker.
+// N-1 times, where N is the gram size that the first Add records. Add stores
+// the padding grams for each value that it indexes. Search adds no padding to
+// the pattern, so a substring pattern finds the row group of a value that
+// contains it (#125). A stored padding gram can still equal a pattern gram
+// (padding "$", value "abc" stores "$ab"); that only adds candidate row groups.
+// A padding that also occurs in the data or in patterns makes pruning weaker.
 func WithPadding(pad string) NGramOption {
 	return func(c *NGramConfig) error {
 		c.Padding = pad
@@ -42,21 +45,52 @@ func WithPadding(pad string) NGramOption {
 
 type TrigramIndex struct {
 	Trigrams map[string]*RGSet
-	NumRGs   int
-	N        int
-	// Padding is put on each side of each value that Add indexes, repeated
-	// N-1 times, and Add stores the padding grams. Search adds no padding to
-	// the pattern, so a substring pattern finds the row group of a value that
-	// contains it (#125). A stored padding gram can still equal a pattern gram
-	// (padding "$", value "abc" stores "$ab"); that only adds candidate row
-	// groups. A padding that also occurs in the data or in patterns makes
-	// pruning weaker.
+	// NumRGs is the row-group count that Add gives a new bitmap, and that
+	// Search uses for an answer that holds no stored bitmap. A write alone does
+	// not change what GINIndex.Evaluate returns (#140). After a raise, Add
+	// widens a stored bitmap when the row group needs it. Encode refuses a
+	// bitmap count above the header count.
+	//
+	// When a row group fits neither NumRGs nor the stored bitmap of a gram, Add
+	// cannot store the row group for that gram, and the index remembers it.
+	// Queries that cover that row group then return every row group, and Encode
+	// refuses an index whose header count covers it, until the index is built
+	// again.
+	//
+	// A bare Search is not covered while a row group that was added is at or
+	// above NumRGs, for example after NumRGs was lowered, or when it was 0 from
+	// the start. It can then lose row groups.
+	NumRGs int
+	// N is the gram size. The first Add call records it, also when that call
+	// skips the value, and Decode records the stored N. A write to N before that
+	// counts. After it, Add, Search and the query path ignore N, and Encode
+	// refuses an N that differs from the record (#140). With a recorded size of
+	// 0 or less, Add stores nothing and Search returns every row group.
+	//
+	// An index whose Trigrams were filled by hand, with no Add call and no
+	// Decode, has no record. N then counts only if every stored gram has N
+	// characters. Otherwise the size is unknown: Search returns every row group,
+	// Encode refuses the index, and an Add stores nothing and makes that
+	// permanent. With no record, a Search can read the length of every gram. For
+	// a known size, one Add or a round trip through a file ends that cost.
+	//
+	// To change the gram size, or to replace Trigrams with grams of another
+	// size, make a new TrigramIndex.
+	N int
+	// Padding is put on each side of each value that Add indexes, repeated N-1
+	// times, where N is the recorded gram size, and Add stores the padding
+	// grams. Search adds no padding to the pattern, so a substring pattern finds
+	// the row group of a value that contains it (#125). A stored padding gram
+	// can still equal a pattern gram (padding "$", value "abc" stores "$ab");
+	// that only adds candidate row groups. A padding that also occurs in the
+	// data or in patterns makes pruning weaker.
 	Padding string
-	// MinLength is the character count below which Add skips a value. Add
-	// uses min(MinLength, N), because Search looks up N-character grams, so
-	// a MinLength above N is treated as N and a MinLength at or below N
-	// keeps its behaviour (#132). NewTrigramIndex sets it to N; it is not
-	// encoded, so Decode resets it to N.
+	// MinLength is the character count below which Add skips a value. Add uses
+	// the smaller of MinLength and the recorded gram size (see N), because
+	// Search looks up grams of the recorded size. A MinLength above the recorded
+	// size thus acts as that size, and one at or below it keeps its behaviour
+	// (#132). NewTrigramIndex sets MinLength to N. It is not encoded, so Decode
+	// resets it to N.
 	MinLength int
 	// unicodeToken is Decode's copy of GINIndex.trigramUnicodeToken, the
 	// table version Search must honour; "" means trigramUnicodeVersion. The
@@ -69,6 +103,16 @@ type TrigramIndex struct {
 	// then returns every row group. Encode keeps the guard (see
 	// validateTrigramMinLengthGuards).
 	minLengthUnsafe bool
+	// The gram size record (#140), see gramSizeInUse. gramSize counts only when
+	// gramSizeSet is true. It is 0 when gramSizeUnknown is true, and Add relies
+	// on that.
+	gramSizeSet     bool
+	gramSizeUnknown bool
+	// rgDropped and minDroppedRG record the lowest row group whose grams Add
+	// could not store (#140), see incompleteWithin.
+	rgDropped    bool
+	minDroppedRG uint32
+	gramSize     int
 }
 
 func NewTrigramIndex(numRGs int, opts ...NGramOption) (*TrigramIndex, error) {
@@ -95,20 +139,83 @@ func MustNewTrigramIndex(numRGs int, opts ...NGramOption) *TrigramIndex {
 	return ti
 }
 
+// gramSizeInUse returns the recorded gram size. With no record it returns N if
+// every stored gram has N characters (#140). Otherwise the size is unknown: it
+// returns 0 and known=false. Add, searchWithin and evaluateRegex rely on the 0:
+// with it Add stores nothing and searchWithin returns every row group. It never
+// writes, so Search and Encode may call it concurrently.
+func (ti *TrigramIndex) gramSizeInUse() (n int, known bool) {
+	if ti.gramSizeSet {
+		return ti.gramSize, !ti.gramSizeUnknown
+	}
+	for gram := range ti.Trigrams {
+		if utf8.RuneCountInString(gram) != ti.N {
+			return 0, false
+		}
+	}
+	return ti.N, true
+}
+
+// recordGramSize takes what gramSizeInUse returns: n is 0 when known is false.
+func (ti *TrigramIndex) recordGramSize(n int, known bool) {
+	ti.gramSizeSet, ti.gramSizeUnknown, ti.gramSize = true, !known, n
+}
+
+// noteDroppedRG records that Add could not store a gram for rgID, and keeps the
+// lowest such row group. Header counts are uint32, so no index has a row group
+// that is negative or above that range.
+func (ti *TrigramIndex) noteDroppedRG(rgID int) {
+	if rgID < 0 || uint64(rgID) > math.MaxUint32 {
+		return
+	}
+	if dropped := uint32(rgID); !ti.rgDropped || dropped < ti.minDroppedRG {
+		ti.rgDropped, ti.minDroppedRG = true, dropped
+	}
+}
+
+// incompleteWithin reports whether Add could not store a gram for one of the
+// first numRGs row groups, so that an absent gram proves nothing (#140). It
+// takes an int64, because a header count can be above a 32-bit int.
+func (ti *TrigramIndex) incompleteWithin(numRGs int64) bool {
+	return ti.rgDropped && int64(ti.minDroppedRG) < numRGs
+}
+
 func (ti *TrigramIndex) Add(value string, rgID int) {
+	// Record before any skip, so a later write to N changes nothing (#140).
+	if !ti.gramSizeSet {
+		ti.recordGramSize(ti.gramSizeInUse())
+	}
+	n := ti.gramSize
+	if n < 1 {
+		return
+	}
 	runes := trigramLowerRunes(value)
-	// Skip only below min(MinLength, N): a value with N or more characters
+	// Skip only below min(MinLength, n): a value with n or more characters
 	// makes grams that Search looks up (#132).
-	if len(runes) < min(ti.MinLength, ti.N) {
+	if len(runes) < min(ti.MinLength, n) {
 		return
 	}
 
-	ngrams := ti.generateNGrams(runes)
+	ngrams := ti.generateNGrams(runes, n)
 	for _, ng := range ngrams {
-		if _, ok := ti.Trigrams[ng]; !ok {
-			ti.Trigrams[ng] = MustNewRGSet(ti.NumRGs)
+		rgSet, ok := ti.Trigrams[ng]
+		if !ok {
+			// NewRGSet refuses a count of 0 or less.
+			if ti.NumRGs <= 0 {
+				ti.noteDroppedRG(rgID)
+				continue
+			}
+			rgSet = MustNewRGSet(ti.NumRGs)
+			ti.Trigrams[ng] = rgSet
+		} else if rgID >= rgSet.NumRGs && rgID >= 0 && rgID < ti.NumRGs {
+			// NumRGs was raised after this bitmap was made, or a hand-filled or
+			// decoded bitmap was narrower from the start (#140).
+			rgSet.NumRGs = ti.NumRGs
 		}
-		ti.Trigrams[ng].Set(rgID)
+		if rgID >= rgSet.NumRGs {
+			ti.noteDroppedRG(rgID) // Set ignores this row group.
+		}
+		rgSet.Set(rgID)
 	}
 }
 
@@ -117,29 +224,45 @@ func (ti *TrigramIndex) Add(value string, rgID int) {
 // for a substring of a stored value is an interior gram that Add stored (both
 // use ngramsOf), while padded pattern grams need not be stored (#125).
 func (ti *TrigramIndex) Search(pattern string) *RGSet {
+	return ti.searchWithin(pattern, ti.NumRGs)
+}
+
+// searchWithin is Search with numRGs as the row-group count of each answer
+// that holds no stored bitmap. The query path passes the header count, so a
+// write to NumRGs does not change its answers (#140). It does not write to ti.
+func (ti *TrigramIndex) searchWithin(pattern string, numRGs int) *RGSet {
+	numRGs = max(numRGs, 0) // AllRGs panics on a negative count (#140).
 	// Grams written with unknown tables cannot be matched safely.
 	if !trigramUnicodeTokenSupported(ti.unicodeToken) {
-		return AllRGs(ti.NumRGs)
+		return AllRGs(numRGs)
 	}
 	// The writer skipped terms, so absent grams prove nothing (#111).
 	if ti.minLengthUnsafe {
-		return AllRGs(ti.NumRGs)
+		return AllRGs(numRGs)
+	}
+	// Add could not store some grams, so absent grams prove nothing (#140).
+	if ti.incompleteWithin(int64(numRGs)) {
+		return AllRGs(numRGs)
+	}
+	n, _ := ti.gramSizeInUse()
+	if n < 1 {
+		return AllRGs(numRGs)
 	}
 	runes := trigramLowerRunes(pattern)
-	if len(runes) < ti.N {
-		return AllRGs(ti.NumRGs)
+	if len(runes) < n {
+		return AllRGs(numRGs)
 	}
 
-	ngrams := ti.ngramsOf(runes)
+	ngrams := ngramsOf(runes, n)
 	if len(ngrams) == 0 {
-		return AllRGs(ti.NumRGs)
+		return AllRGs(numRGs)
 	}
 
 	var result *RGSet
 	for _, ng := range ngrams {
 		rgSet, ok := ti.Trigrams[ng]
 		if !ok {
-			return NoRGs(ti.NumRGs)
+			return RGSetFromRoaring(roaring.New(), numRGs) // NoRGs panics on 0.
 		}
 		if result == nil {
 			result = rgSet.Clone()
@@ -155,32 +278,32 @@ func (ti *TrigramIndex) Search(pattern string) *RGSet {
 }
 
 // generateNGrams returns the grams that Add stores for a value: the grams of
-// the value with Padding repeated N-1 times on each side, or of the value
+// the value with Padding repeated n-1 times on each side, or of the value
 // alone when Padding is empty.
-func (ti *TrigramIndex) generateNGrams(runes []rune) []string {
+func (ti *TrigramIndex) generateNGrams(runes []rune, n int) []string {
 	text := runes
 	if ti.Padding != "" {
-		padRunes := []rune(strings.Repeat(ti.Padding, ti.N-1))
+		padRunes := []rune(strings.Repeat(ti.Padding, n-1))
 		text = make([]rune, 0, len(padRunes)*2+len(runes))
 		text = append(text, padRunes...)
 		text = append(text, runes...)
 		text = append(text, padRunes...)
 	}
-	return ti.ngramsOf(text)
+	return ngramsOf(text, n)
 }
 
-// ngramsOf returns the distinct N-rune windows of text, in order, without
+// ngramsOf returns the distinct n-rune windows of text, in order, without
 // grams that hold only whitespace, or only punctuation and symbol characters.
-func (ti *TrigramIndex) ngramsOf(text []rune) []string {
-	if len(text) < ti.N {
+func ngramsOf(text []rune, n int) []string {
+	if len(text) < n {
 		return nil
 	}
 
 	seen := make(map[string]struct{})
-	result := make([]string, 0, len(text)-ti.N+1)
+	result := make([]string, 0, len(text)-n+1)
 
-	for i := 0; i <= len(text)-ti.N; i++ {
-		gram := string(text[i : i+ti.N])
+	for i := 0; i <= len(text)-n; i++ {
+		gram := string(text[i : i+n])
 
 		if isWhitespaceOnly(gram) || isPunctuationOnly(gram) {
 			continue

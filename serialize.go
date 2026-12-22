@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	stderrors "errors"
+	"fmt"
 	"io"
 	"math"
 	"sort"
@@ -523,11 +524,11 @@ func encodeWithLevel(idx *GINIndex, level CompressionLevel, profile EncoderProfi
 	if err := validateTrigramUnicodeTokens(idx); err != nil {
 		return nil, errors.Wrap(err, "validate trigram unicode version")
 	}
-	if err := validateTrigramMinLengthGuards(idx); err != nil {
-		return nil, errors.Wrap(err, "validate trigram min length guard")
-	}
 	if err := validateTrigramWireLimits(idx); err != nil {
 		return nil, errors.Wrap(err, "validate trigram wire limits")
+	}
+	if err := validateTrigramMinLengthGuards(idx); err != nil {
+		return nil, errors.Wrap(err, "validate trigram min length guard")
 	}
 
 	var buf bytes.Buffer
@@ -1860,6 +1861,8 @@ func readTrigramIndexes(r io.Reader, idx *GINIndex) error {
 		if err != nil {
 			return err
 		}
+		// A later Add keeps the stored size, not a changed N (#140).
+		ti.recordGramSize(int(n), true)
 		var numTrigrams uint32
 		if err := binary.Read(r, binary.LittleEndian, &numTrigrams); err != nil {
 			return errors.Wrapf(ErrInvalidFormat, "read trigram index trigram count: %v", err)
@@ -2025,12 +2028,24 @@ func validateTrigramMinLengthGuards(idx *GINIndex) error {
 }
 
 // validateTrigramWireLimits refuses a TrigramIndex that writeTrigramIndexes
-// cannot write. That function writes N, the padding length and each gram
-// length in one byte, so a value above 255 or a negative N would wrap
-// silently (#125). It also refuses an N of 0 or 1, which fits in the byte but
-// which Decode rejects. It visits paths in sorted order and reports the
-// smallest oversized gram in byte order, so the error is the same on every
-// run. It names lengths, never gram text.
+// cannot write. That function writes N, the padding length and each gram length
+// in one byte, so a value above 255 or a negative N would wrap silently (#125).
+// It also refuses an N of 0 or 1, which fits in the byte but which Decode
+// rejects.
+//
+// It refuses an N that differs from the recorded gram size, or a gram size that
+// is unknown, because queries on the decoded index look grams up with the
+// written N (#140). It refuses an index that can lack grams for a row group
+// below the header count, because an earlier Add could not store them: the file
+// does not record that, so queries on the decoded index could prune the row
+// group. A repeated Add does not clear this; only a rebuild does (#140). It
+// refuses a bitmap with a row-group count that is negative or above the header
+// count, because Decode reads each bitmap against the header count. It does not
+// check TrigramIndex.NumRGs.
+//
+// It visits paths in sorted order and reports the smallest bad gram in byte
+// order, so the error is the same on every run. It names lengths, counts and
+// row groups, never gram text.
 func validateTrigramWireLimits(idx *GINIndex) error {
 	const maxWire = math.MaxUint8
 	for _, pathID := range sortedPathIDs(idx.TrigramIndexes) {
@@ -2041,19 +2056,54 @@ func validateTrigramWireLimits(idx *GINIndex) error {
 		if ti.N < 2 || ti.N > maxWire {
 			return errors.Errorf("trigram index for path ID %d has N=%d, want 2 to %d", pathID, ti.N, maxWire)
 		}
+		size, known := ti.gramSizeInUse()
+		if !known {
+			return errors.Errorf("trigram index for path ID %d has N=%d, but the gram size of its stored grams is unknown: "+
+				"they did not all have N characters when it was checked; fill a new TrigramIndex with Add", pathID, ti.N)
+		}
+		if size != ti.N {
+			repair := "fill a new TrigramIndex with Add"
+			if size >= 2 && size <= maxWire {
+				// With replaced grams, N alone would let Encode store a loss.
+				repair = fmt.Sprintf("set N back to %d if Trigrams still holds the grams that Add or Decode stored, or %s", size, repair)
+			}
+			return errors.Errorf("trigram index for path ID %d has N=%d, but the first Add or Decode recorded a gram size of %d; %s",
+				pathID, ti.N, size, repair)
+		}
+		if ti.incompleteWithin(int64(idx.Header.NumRowGroups)) {
+			return errors.Errorf("trigram index for path ID %d can lack grams for row group %d, because TrigramIndex.NumRGs "+
+				"or the bitmap count did not allow it at an earlier Add; a repeated Add does not clear this; build the index again", pathID, ti.minDroppedRG)
+		}
 		if len(ti.Padding) > maxWire {
 			return errors.Errorf("trigram index for path ID %d has a padding of %d bytes, want at most %d",
 				pathID, len(ti.Padding), maxWire)
 		}
-		var worst string
-		for gram := range ti.Trigrams {
+		var worst, wideGram string
+		var wide *RGSet
+		for gram, rgSet := range ti.Trigrams {
 			if len(gram) > maxWire && (worst == "" || gram < worst) {
 				worst = gram
+			}
+			// Compare the full count: a cast to uint32 turns 1<<32 into 0.
+			if rgSet != nil && (rgSet.NumRGs < 0 || uint64(rgSet.NumRGs) > uint64(idx.Header.NumRowGroups)) &&
+				(wide == nil || gram < wideGram) {
+				wide, wideGram = rgSet, gram
 			}
 		}
 		if worst != "" {
 			return errors.Errorf("trigram index for path ID %d has a gram of %d bytes, want at most %d",
 				pathID, len(worst), maxWire)
+		}
+		if wide != nil && wide.NumRGs < 0 {
+			return errors.Errorf("trigram index for path ID %d has a bitmap with a row-group count of %d, want 0 to %d; "+
+				"build the index again", pathID, wide.NumRGs, idx.Header.NumRowGroups)
+		}
+		if wide != nil {
+			return errors.Errorf("trigram index for path ID %d has a bitmap with a row-group count of %d, "+
+				"but the index header has %d row groups; raise Header.NumRowGroups if the added row groups exist "+
+				"and every other index holds them too, or trim the trigram index to the header count "+
+				"(TrigramIndex.NumRGs, and for each wide bitmap its count and its bits at or above the header count)",
+				pathID, wide.NumRGs, idx.Header.NumRowGroups)
 		}
 	}
 	return nil
