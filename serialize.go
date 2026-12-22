@@ -2035,12 +2035,13 @@ func validateTrigramMinLengthGuards(idx *GINIndex) error {
 //
 // It refuses an N that differs from the recorded gram size, or a gram size that
 // is unknown, because queries on the decoded index look grams up with the
-// written N (#140). It refuses an index that lacks the grams of a row group
-// below the header count: the file does not record that, so queries on the
-// decoded index would prune the row group (#140). It refuses a bitmap with a
-// row-group count that is negative or above the header count, because Decode
-// reads each bitmap against the header count. It does not check
-// TrigramIndex.NumRGs.
+// written N (#140). It refuses an index that can lack grams for a row group
+// below the header count, because an earlier Add could not store them: the file
+// does not record that, so queries on the decoded index could prune the row
+// group. A repeated Add does not clear this; only a rebuild does (#140). It
+// refuses a bitmap with a row-group count that is negative or above the header
+// count, because Decode reads each bitmap against the header count. It does not
+// check TrigramIndex.NumRGs.
 //
 // It visits paths in sorted order and reports the smallest bad gram in byte
 // order, so the error is the same on every run. It names lengths, counts and
@@ -2063,7 +2064,8 @@ func validateTrigramWireLimits(idx *GINIndex) error {
 		if size != ti.N {
 			repair := "fill a new TrigramIndex with Add"
 			if size >= 2 && size <= maxWire {
-				repair = fmt.Sprintf("set N back to %d, or %s", size, repair)
+				// With replaced grams, N alone would let Encode store a loss.
+				repair = fmt.Sprintf("set N back to %d if Trigrams still holds the grams that Add or Decode stored, or %s", size, repair)
 			}
 			return errors.Errorf("trigram index for path ID %d has N=%d, but the first Add or Decode recorded a gram size of %d; %s",
 				pathID, ti.N, size, repair)
@@ -2071,8 +2073,8 @@ func validateTrigramWireLimits(idx *GINIndex) error {
 		// This is incompleteWithin without a cast of the header count, which
 		// can be negative where int has 32 bits.
 		if ti.rgDropped && ti.minDroppedRG < idx.Header.NumRowGroups {
-			return errors.Errorf("trigram index for path ID %d lacks grams for row group %d, because TrigramIndex.NumRGs "+
-				"or the bitmap count did not allow it at Add; build the index again", pathID, ti.minDroppedRG)
+			return errors.Errorf("trigram index for path ID %d can lack grams for row group %d, because TrigramIndex.NumRGs "+
+				"or the bitmap count did not allow it at an earlier Add; a repeated Add does not clear this; build the index again", pathID, ti.minDroppedRG)
 		}
 		if len(ti.Padding) > maxWire {
 			return errors.Errorf("trigram index for path ID %d has a padding of %d bytes, want at most %d",

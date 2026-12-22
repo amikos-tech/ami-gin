@@ -249,8 +249,8 @@ func tnrgDropped(t *testing.T, idx *GINIndex, pathID uint16, rgID int) {
 	for _, literal := range []string{"qrst", "abcd", "nope"} {
 		tnrgRows(t, idx, literal, all)
 	}
-	msg := tnaaEncodeError(t, idx, fmt.Sprintf("path ID %d lacks grams for row group %d,", pathID, rgID),
-		"build the index again")
+	msg := tnaaEncodeError(t, idx, fmt.Sprintf("path ID %d can lack grams for row group %d,", pathID, rgID),
+		"at an earlier Add; a repeated Add does not clear this; build the index again")
 	for _, gram := range []string{"qrs", "rst"} {
 		if strings.Contains(msg, gram) {
 			t.Errorf("error %q contains gram text", msg)

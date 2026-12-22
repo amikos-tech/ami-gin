@@ -272,7 +272,7 @@ func TestTrigramEncodeRejectsChangedN(t *testing.T) {
 			pathID := requirePathID(t, idx, "$.s")
 			idx.TrigramIndexes[pathID].N = 4
 			tnaaEncodeError(t, idx, fmt.Sprintf("path ID %d", pathID), "N=4",
-				"the first Add or Decode recorded a gram size of 3; set N back to 3, or fill a new TrigramIndex with Add")
+				"the first Add or Decode recorded a gram size of 3; set N back to 3 if Trigrams still holds the grams that Add or Decode stored, or fill a new TrigramIndex with Add")
 			idx.TrigramIndexes[pathID].N = 3
 			tnaaPredicates(t, mustRoundTripIndex(t, idx))
 		})

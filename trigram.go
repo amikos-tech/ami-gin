@@ -57,8 +57,9 @@ type TrigramIndex struct {
 	// refuses an index whose header count covers it, until the index is built
 	// again.
 	//
-	// A bare Search after NumRGs was lowered, with no trim of each bitmap in
-	// Trigrams, is not covered and can lose row groups.
+	// A bare Search is not covered while a row group that was added is at or
+	// above NumRGs, for example after NumRGs was lowered, or when it was 0 from
+	// the start. It can then lose row groups.
 	NumRGs int
 	// N is the gram size. The first Add call records it, also when that call
 	// skips the value, and Decode records the stored N. A write to N before that
